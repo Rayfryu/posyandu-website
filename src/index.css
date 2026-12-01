@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "DM Sans", "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  /* Brand Primary: Pink Posyandu */
+  --color-primary-50: #FDF2F8;
+  --color-primary-100: #FCE7F3;
+  --color-primary-200: #FBCFE8;
+  --color-primary-300: #F9A8D4;
+  --color-primary-400: #F472B6;
+  --color-primary-500: #EC4899;
+  --color-primary-600: #DB2777;
+  --color-primary-700: #BE185D;
+
+  /* Semantic Clinical Status (terpisah dari warna brand) */
+  --color-clinical-normal: #16A34A;
+  --color-clinical-normal-bg: #F0FDF4;
+  --color-clinical-normal-border: #BBF7D0;
+
+  --color-clinical-warning: #D97706;
+  --color-clinical-warning-bg: #FFFBEB;
+  --color-clinical-warning-border: #FDE68A;
+
+  --color-clinical-danger: #DC2626;
+  --color-clinical-danger-bg: #FEF2F2;
+  --color-clinical-danger-border: #FECACA;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.6;
+    color: #0F172A;
+    background-color: #FFFFFF;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

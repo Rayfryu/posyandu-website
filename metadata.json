@@ -1,0 +1,6 @@
+{
+  "name": "SIPOSYANDU",
+  "description": "Sistem Informasi Posyandu Digital pengganti buku register dan KMS kertas untuk kader, bidan, admin, dan orang tua.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
