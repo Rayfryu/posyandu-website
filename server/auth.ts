@@ -5,19 +5,29 @@ import type { UserRole } from '../src/lib/types';
 // Ephemeral fallback key hanya di memori untuk mode pratinjau lokal
 const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
 
-function getSessionSecret(): string {
+function getSessionSecret(mode: 'supabase' | 'preview' = 'supabase'): string {
   const explicit = process.env.SESSION_SECRET?.trim();
   if (explicit) return explicit;
 
-  // Pada deployment serverless (Vercel), lambda berbeda tidak berbagi memori proses.
-  // Jika SESSION_SECRET belum diisi manual namun SUPABASE_SERVICE_ROLE_KEY tersedia,
-  // turunkan kunci HMAC deterministik agar cookie sesi tetap valid antar instance.
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   if (serviceKey) {
     return crypto
       .createHmac('sha256', serviceKey)
       .update('siposyandu-session-signing-v1')
       .digest('hex');
+  }
+
+  if (mode === 'preview' && process.env.VERCEL === '1') {
+    const scope =
+      process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+      process.env.VERCEL_URL ||
+      process.env.VERCEL_GIT_COMMIT_SHA;
+    if (scope) {
+      return crypto
+        .createHmac('sha256', scope)
+        .update('siposyandu-vercel-preview-demo-v1')
+        .digest('hex');
+    }
   }
 
   return EPHEMERAL_SECRET;
@@ -52,7 +62,7 @@ export function verifyPasswordScrypt(password: string, storedHash: string): bool
 export function signSessionToken(payload: SessionPayload): string {
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = crypto
-    .createHmac('sha256', getSessionSecret())
+    .createHmac('sha256', getSessionSecret(payload.mode))
     .update(encoded)
     .digest('base64url');
   return `${encoded}.${sig}`;
@@ -62,8 +72,20 @@ export function verifySessionToken(token: string): SessionPayload | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
+
+  let parsed: SessionPayload;
+  try {
+    parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as SessionPayload;
+  } catch {
+    return null;
+  }
+
+  if (parsed.mode !== 'supabase' && parsed.mode !== 'preview') {
+    return null;
+  }
+
   const expectedSig = crypto
-    .createHmac('sha256', getSessionSecret())
+    .createHmac('sha256', getSessionSecret(parsed.mode))
     .update(encoded)
     .digest('base64url');
 
@@ -72,15 +94,10 @@ export function verifySessionToken(token: string): SessionPayload | null {
   if (sigBuf.length !== expectedBuf.length) return null;
   if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
 
-  try {
-    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as SessionPayload;
-    if (!parsed.exp || Date.now() > parsed.exp) {
-      return null;
-    }
-    return parsed;
-  } catch {
+  if (!parsed.exp || Date.now() > parsed.exp) {
     return null;
   }
+  return parsed;
 }
 
 export function parseCookies(cookieHeader: string | undefined): Record<string, string> {

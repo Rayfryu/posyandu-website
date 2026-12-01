@@ -171,7 +171,9 @@ async function resolveSessionUser(req: AuthenticatedRequest): Promise<UserProfil
   const env = getSupabaseEnv();
   if (!env.isConfigured) {
     if (session.mode !== 'preview') return null;
-    const profile = previewStore.getUserById(session.userId);
+    const profile =
+      previewStore.getUserById(session.userId) ??
+      previewStore.ensureDemoUserById(session.userId);
     req.userProfile = profile ?? undefined;
     return profile;
   }
@@ -709,6 +711,36 @@ export function createApiApp(): express.Express {
     } catch {
       res.status(500).json({ error: 'Gagal menghubungi layanan autentikasi.' });
     }
+  });
+
+  const demoLoginSchema = z.object({
+    role: z.enum(['admin', 'bidan', 'kader', 'orang_tua']),
+  });
+
+  app.post('/api/auth/demo-login', authRateLimiter, async (req: Request, res: Response) => {
+    const env = getSupabaseEnv();
+    if (env.isConfigured) {
+      res.status(403).json({
+        error: 'Login demo instan dinonaktifkan saat aplikasi terhubung ke Supabase.',
+      });
+      return;
+    }
+
+    const parsed = demoLoginSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Peran demo tidak valid.' });
+      return;
+    }
+
+    const user = previewStore.ensureDemoUser(parsed.data.role);
+    const token = signSessionToken({
+      userId: user.id,
+      role: user.role,
+      mode: 'preview',
+      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+    });
+    setSessionCookie(res, token);
+    res.json({ user });
   });
 
   app.post(

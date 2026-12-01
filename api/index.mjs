@@ -8,12 +8,18 @@ import { z as z9 } from "zod";
 // server/auth.ts
 import crypto from "node:crypto";
 var EPHEMERAL_SECRET = crypto.randomBytes(32).toString("hex");
-function getSessionSecret() {
+function getSessionSecret(mode = "supabase") {
   const explicit = process.env.SESSION_SECRET?.trim();
   if (explicit) return explicit;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   if (serviceKey) {
     return crypto.createHmac("sha256", serviceKey).update("siposyandu-session-signing-v1").digest("hex");
+  }
+  if (mode === "preview" && process.env.VERCEL === "1") {
+    const scope = process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || process.env.VERCEL_GIT_COMMIT_SHA;
+    if (scope) {
+      return crypto.createHmac("sha256", scope).update("siposyandu-vercel-preview-demo-v1").digest("hex");
+    }
   }
   return EPHEMERAL_SECRET;
 }
@@ -34,27 +40,31 @@ function verifyPasswordScrypt(password, storedHash) {
 }
 function signSessionToken(payload) {
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-  const sig = crypto.createHmac("sha256", getSessionSecret()).update(encoded).digest("base64url");
+  const sig = crypto.createHmac("sha256", getSessionSecret(payload.mode)).update(encoded).digest("base64url");
   return `${encoded}.${sig}`;
 }
 function verifySessionToken(token) {
   const parts = token.split(".");
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
-  const expectedSig = crypto.createHmac("sha256", getSessionSecret()).update(encoded).digest("base64url");
+  let parsed;
+  try {
+    parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (parsed.mode !== "supabase" && parsed.mode !== "preview") {
+    return null;
+  }
+  const expectedSig = crypto.createHmac("sha256", getSessionSecret(parsed.mode)).update(encoded).digest("base64url");
   const sigBuf = Buffer.from(sig, "utf8");
   const expectedBuf = Buffer.from(expectedSig, "utf8");
   if (sigBuf.length !== expectedBuf.length) return null;
   if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
-  try {
-    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
-    if (!parsed.exp || Date.now() > parsed.exp) {
-      return null;
-    }
-    return parsed;
-  } catch {
+  if (!parsed.exp || Date.now() > parsed.exp) {
     return null;
   }
+  return parsed;
 }
 function parseCookies(cookieHeader) {
   const cookies = {};
@@ -1256,6 +1266,66 @@ Ibu hamil membutuhkan tambahan energi, protein, dan zat besi untuk pertumbuhan j
     const user = this.users.get(id);
     if (!user || !user.aktif) return null;
     return this.toPublicProfile(user);
+  }
+  ensureDemoUser(role) {
+    const definitions = {
+      admin: {
+        id: "demo-admin-0001",
+        nama: "Admin Demo Posyandu",
+        email: "admin@posyandu.local",
+        no_hp: "081200000001"
+      },
+      bidan: {
+        id: "demo-bidan-0002",
+        nama: "Bidan Ratna Dewi, A.Md.Keb",
+        email: "bidan@posyandu.local",
+        no_hp: "081200000003"
+      },
+      kader: {
+        id: "demo-kader-0003",
+        nama: "Ibu Siti Aminah",
+        email: "kader@posyandu.local",
+        no_hp: "081200000002"
+      },
+      orang_tua: {
+        id: "demo-ortu-0004",
+        nama: "Ibu Rahmawati (Orang Tua)",
+        email: buildParentSyntheticEmail("081234567890"),
+        no_hp: "081234567890"
+      }
+    };
+    const def = definitions[role];
+    const existing = this.users.get(def.id);
+    if (existing) {
+      return this.toPublicProfile(existing);
+    }
+    const record = {
+      id: def.id,
+      nama: def.nama,
+      email: def.email,
+      no_hp: def.no_hp,
+      role,
+      must_change_password: false,
+      aktif: true,
+      passwordHash: hashPasswordScrypt(crypto2.randomBytes(24).toString("hex"))
+    };
+    this.users.set(def.id, record);
+    if (role === "orang_tua" && !this.parentLinks.some(
+      (l) => l.user_id === def.id && l.sasaran_id === "10000000-0000-0000-0000-000000000001"
+    )) {
+      this.parentLinks.push({
+        user_id: def.id,
+        sasaran_id: "10000000-0000-0000-0000-000000000001"
+      });
+    }
+    return this.toPublicProfile(record);
+  }
+  ensureDemoUserById(id) {
+    if (id === "demo-admin-0001") return this.ensureDemoUser("admin");
+    if (id === "demo-bidan-0002") return this.ensureDemoUser("bidan");
+    if (id === "demo-kader-0003") return this.ensureDemoUser("kader");
+    if (id === "demo-ortu-0004") return this.ensureDemoUser("orang_tua");
+    return null;
   }
   changePassword(userId, currentPassword, newPassword) {
     const user = this.users.get(userId);
@@ -3078,7 +3148,7 @@ async function resolveSessionUser(req) {
   const env = getSupabaseEnv();
   if (!env.isConfigured) {
     if (session.mode !== "preview") return null;
-    const profile2 = previewStore.getUserById(session.userId);
+    const profile2 = previewStore.getUserById(session.userId) ?? previewStore.ensureDemoUserById(session.userId);
     req.userProfile = profile2 ?? void 0;
     return profile2;
   }
@@ -3512,6 +3582,32 @@ function createApiApp() {
     } catch {
       res.status(500).json({ error: "Gagal menghubungi layanan autentikasi." });
     }
+  });
+  const demoLoginSchema = z9.object({
+    role: z9.enum(["admin", "bidan", "kader", "orang_tua"])
+  });
+  app2.post("/api/auth/demo-login", authRateLimiter, async (req, res) => {
+    const env = getSupabaseEnv();
+    if (env.isConfigured) {
+      res.status(403).json({
+        error: "Login demo instan dinonaktifkan saat aplikasi terhubung ke Supabase."
+      });
+      return;
+    }
+    const parsed = demoLoginSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Peran demo tidak valid." });
+      return;
+    }
+    const user = previewStore.ensureDemoUser(parsed.data.role);
+    const token = signSessionToken({
+      userId: user.id,
+      role: user.role,
+      mode: "preview",
+      exp: Date.now() + 7 * 24 * 60 * 60 * 1e3
+    });
+    setSessionCookie(res, token);
+    res.json({ user });
   });
   app2.post(
     "/api/auth/change-password",

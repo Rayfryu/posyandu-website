@@ -12,6 +12,7 @@ import {
   type StaffLoginInput,
 } from '../lib/validators/auth';
 import { getDefaultRouteForRole } from '../lib/utils';
+import type { UserRole } from '../lib/types';
 import { AlertBanner, Button, FormField, Input, SurfaceCard } from '../components/ui/Primitives';
 
 const bootstrapFormSchema = z.object({
@@ -32,12 +33,14 @@ export function LoginPage() {
     error: authError,
     loginStaff,
     loginParent,
+    loginDemo,
     bootstrapPreviewAdmin,
   } = useAuth();
   const navigate = useNavigate();
 
   const [activeTab, setActiveTab] = useState<'staff' | 'orang_tua'>('staff');
   const [serverError, setServerError] = useState<string | null>(null);
+  const [demoLoadingRole, setDemoLoadingRole] = useState<UserRole | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [heroImgError, setHeroImgError] = useState(false);
 
@@ -94,6 +97,55 @@ export function LoginPage() {
       setServerError(err instanceof Error ? err.message : 'Gagal membuat akun admin awal.');
     }
   };
+
+  const handleDemoLogin = async (role: UserRole) => {
+    setServerError(null);
+    setDemoLoadingRole(role);
+    try {
+      const profile = await loginDemo(role);
+      navigate(getDefaultRouteForRole(profile.role), { replace: true });
+    } catch (err) {
+      setServerError(err instanceof Error ? err.message : 'Gagal masuk ke akun demo.');
+    } finally {
+      setDemoLoadingRole(null);
+    }
+  };
+
+  const demoQuickAccessCard = !authError && mode === 'preview' && (
+    <SurfaceCard className="p-4 bg-primary-50/50 border-primary-200/80 space-y-3">
+      <div>
+        <p className="font-semibold text-sm text-slate-900">
+          Masuk Cepat Akun Demo (Mode Pratinjau)
+        </p>
+        <p className="text-xs text-slate-600 mt-0.5">
+          Langsung coba aplikasi tanpa password. Untuk produksi permanen, hubungkan Supabase.
+        </p>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {(
+          [
+            { role: 'admin', label: 'Demo Admin' },
+            { role: 'bidan', label: 'Demo Bidan' },
+            { role: 'kader', label: 'Demo Kader' },
+            { role: 'orang_tua', label: 'Demo Orang Tua' },
+          ] as Array<{ role: UserRole; label: string }>
+        ).map((item) => (
+          <Button
+            key={item.role}
+            type="button"
+            variant="secondary"
+            size="md"
+            loading={demoLoadingRole === item.role}
+            disabled={demoLoadingRole !== null && demoLoadingRole !== item.role}
+            onClick={() => void handleDemoLogin(item.role)}
+            className="w-full justify-center"
+          >
+            {item.label}
+          </Button>
+        ))}
+      </div>
+    </SurfaceCard>
+  );
 
   return (
     <div className="min-h-screen bg-primary-50/40 flex items-center justify-center p-4 lg:p-8">
@@ -264,6 +316,8 @@ export function LoginPage() {
                   <span>Aktifkan & Masuk sebagai Admin</span>
                 </Button>
               </form>
+
+              {demoQuickAccessCard}
             </div>
           ) : (
             <div className="space-y-6">
@@ -435,15 +489,7 @@ export function LoginPage() {
                 </form>
               )}
 
-              {!authError && mode === 'preview' && (
-                <SurfaceCard className="p-4 bg-primary-50/40 text-sm text-slate-600 space-y-1">
-                  <p className="font-semibold text-slate-800">Mode Pratinjau Lokal Aktif</p>
-                  <p>
-                    Supabase belum dihubungkan di environment. Anda dapat menghubungkan Supabase
-                    kapan saja lewat variabel environment dan file migrasi SQL.
-                  </p>
-                </SurfaceCard>
-              )}
+              {demoQuickAccessCard}
             </div>
           )}
         </div>

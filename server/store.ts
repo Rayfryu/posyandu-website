@@ -550,6 +550,78 @@ export class PreviewMemoryStore {
     return this.toPublicProfile(user);
   }
 
+  ensureDemoUser(role: UserRole): UserProfile {
+    const definitions: Record<
+      UserRole,
+      { id: string; nama: string; email: string; no_hp: string }
+    > = {
+      admin: {
+        id: 'demo-admin-0001',
+        nama: 'Admin Demo Posyandu',
+        email: 'admin@posyandu.local',
+        no_hp: '081200000001',
+      },
+      bidan: {
+        id: 'demo-bidan-0002',
+        nama: 'Bidan Ratna Dewi, A.Md.Keb',
+        email: 'bidan@posyandu.local',
+        no_hp: '081200000003',
+      },
+      kader: {
+        id: 'demo-kader-0003',
+        nama: 'Ibu Siti Aminah',
+        email: 'kader@posyandu.local',
+        no_hp: '081200000002',
+      },
+      orang_tua: {
+        id: 'demo-ortu-0004',
+        nama: 'Ibu Rahmawati (Orang Tua)',
+        email: buildParentSyntheticEmail('081234567890'),
+        no_hp: '081234567890',
+      },
+    };
+
+    const def = definitions[role];
+    const existing = this.users.get(def.id);
+    if (existing) {
+      return this.toPublicProfile(existing);
+    }
+
+    const record: PreviewUserRecord = {
+      id: def.id,
+      nama: def.nama,
+      email: def.email,
+      no_hp: def.no_hp,
+      role,
+      must_change_password: false,
+      aktif: true,
+      passwordHash: hashPasswordScrypt(crypto.randomBytes(24).toString('hex')),
+    };
+    this.users.set(def.id, record);
+
+    if (
+      role === 'orang_tua' &&
+      !this.parentLinks.some(
+        (l) => l.user_id === def.id && l.sasaran_id === '10000000-0000-0000-0000-000000000001'
+      )
+    ) {
+      this.parentLinks.push({
+        user_id: def.id,
+        sasaran_id: '10000000-0000-0000-0000-000000000001',
+      });
+    }
+
+    return this.toPublicProfile(record);
+  }
+
+  ensureDemoUserById(id: string): UserProfile | null {
+    if (id === 'demo-admin-0001') return this.ensureDemoUser('admin');
+    if (id === 'demo-bidan-0002') return this.ensureDemoUser('bidan');
+    if (id === 'demo-kader-0003') return this.ensureDemoUser('kader');
+    if (id === 'demo-ortu-0004') return this.ensureDemoUser('orang_tua');
+    return null;
+  }
+
   changePassword(userId: string, currentPassword: string, newPassword: string): UserProfile {
     const user = this.users.get(userId);
     if (!user || !user.aktif) {
