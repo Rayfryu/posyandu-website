@@ -29,6 +29,7 @@ export function LoginPage() {
     mode,
     needsInitialAdminSetup,
     supabaseSchemaMissing,
+    error: authError,
     loginStaff,
     loginParent,
     bootstrapPreviewAdmin,
@@ -150,6 +151,15 @@ export function LoginPage() {
 
         {/* Panel Kanan: Form Masuk atau Aktivasi Awal */}
         <div className="lg:col-span-6 p-6 lg:p-10 flex flex-col justify-center">
+          {authError && (
+            <div className="mb-4">
+              <AlertBanner
+                tone="danger"
+                title="Koneksi API Bermasalah"
+                message={authError}
+              />
+            </div>
+          )}
           {supabaseSchemaMissing && (
             <div className="mb-4">
               <AlertBanner
@@ -425,7 +435,7 @@ export function LoginPage() {
                 </form>
               )}
 
-              {mode === 'preview' && (
+              {!authError && mode === 'preview' && (
                 <SurfaceCard className="p-4 bg-primary-50/40 text-sm text-slate-600 space-y-1">
                   <p className="font-semibold text-slate-800">Mode Pratinjau Lokal Aktif</p>
                   <p>

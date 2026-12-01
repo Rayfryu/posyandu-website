@@ -20,13 +20,17 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
     credentials: 'include',
   });
 
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
+  const contentType = response.headers.get('content-type') || '';
+  const isJson = contentType.includes('application/json');
+  const data = isJson ? await response.json().catch(() => ({})) : {};
+
+  if (!response.ok || (response.status !== 204 && !isJson)) {
+    const fallbackMessage = !isJson
+      ? `Server API (${response.status}) tidak mengembalikan JSON. Periksa konfigurasi fungsi /api dan environment Vercel.`
+      : 'Terjadi kesalahan saat memproses permintaan.';
     throw new ApiError(
-      typeof data?.error === 'string'
-        ? data.error
-        : 'Terjadi kesalahan saat memproses permintaan.',
-      response.status
+      typeof data?.error === 'string' ? data.error : fallbackMessage,
+      response.status || 500
     );
   }
   return data as T;
