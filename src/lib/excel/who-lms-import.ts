@@ -47,10 +47,17 @@ export function guessContextFromFilename(filename: string): Partial<WhoFallbackC
   const lower = filename.toLowerCase();
   const guessed: Partial<WhoFallbackContext> = {};
 
-  if (lower.includes('boys') || lower.includes('laki') || lower.includes('_l_') || lower.includes('-l-')) {
+  if (
+    lower.includes('boys') ||
+    lower.includes('boy') ||
+    lower.includes('laki') ||
+    lower.includes('_l_') ||
+    lower.includes('-l-')
+  ) {
     guessed.jenis_kelamin = 'L';
   } else if (
     lower.includes('girls') ||
+    lower.includes('girl') ||
     lower.includes('perempuan') ||
     lower.includes('_p_') ||
     lower.includes('-p-')
@@ -58,21 +65,50 @@ export function guessContextFromFilename(filename: string): Partial<WhoFallbackC
     guessed.jenis_kelamin = 'P';
   }
 
-  if (lower.includes('wfl') || lower.includes('wfh') || lower.includes('bbtb') || lower.includes('bb_tb')) {
+  if (
+    lower.includes('wfl') ||
+    lower.includes('wfh') ||
+    lower.includes('weight-for-length') ||
+    lower.includes('weight_for_length') ||
+    lower.includes('weight-for-height') ||
+    lower.includes('weight_for_height') ||
+    lower.includes('bbtb') ||
+    lower.includes('bb_tb')
+  ) {
     guessed.indikator = 'bbtb';
   } else if (
     lower.includes('lhfa') ||
     lower.includes('lfa') ||
     lower.includes('hfa') ||
+    lower.includes('length-for-age') ||
+    lower.includes('length_for_age') ||
+    lower.includes('height-for-age') ||
+    lower.includes('height_for_age') ||
     lower.includes('tbu') ||
     lower.includes('pbu')
   ) {
     guessed.indikator = 'tbu';
-  } else if (lower.includes('wfa') || lower.includes('bbu') || lower.includes('bb_u')) {
+  } else if (
+    lower.includes('wfa') ||
+    lower.includes('weight-for-age') ||
+    lower.includes('weight_for_age') ||
+    lower.includes('bbu') ||
+    lower.includes('bb_u')
+  ) {
     guessed.indikator = 'bbu';
   }
 
   return guessed;
+}
+
+function deduplicateParsedRows(rows: ParsedLmsRow[]): ParsedLmsRow[] {
+  const map = new Map<string, ParsedLmsRow>();
+  for (const r of rows) {
+    const roundedAcuan = Math.round(r.nilai_acuan * 100) / 100;
+    const key = `${r.indikator}|${r.jenis_kelamin}|${r.acuan}|${roundedAcuan.toFixed(2)}`;
+    map.set(key, { ...r, nilai_acuan: roundedAcuan });
+  }
+  return Array.from(map.values());
 }
 
 export function parseWhoLmsGrid(
@@ -91,7 +127,7 @@ export function parseWhoLmsGrid(
 
   // Cari baris header yang mengandung kolom L, M, dan S
   let headerRowIdx = 0;
-  for (let r = 0; r < Math.min(nonEmptyRows.length, 10); r++) {
+  for (let r = 0; r < Math.min(nonEmptyRows.length, 25); r++) {
     const headers = nonEmptyRows[r].map(normalizeHeaderName);
     if (headers.includes('l') && headers.includes('m') && headers.includes('s')) {
       headerRowIdx = r;
@@ -160,13 +196,21 @@ export function parseWhoLmsGrid(
       rows.push({ indikator, jenis_kelamin, acuan, nilai_acuan, L, M, S });
     }
 
-    return { rows, errors, needsContextSelection: false };
+    return { rows: deduplicateParsedRows(rows), errors, needsContextSelection: false };
   }
 
   // Mode 2: Format Excel/CSV langsung dari WHO (Month / Day / Length / Height, L, M, S)
-  const iMonth = idxOf('month', 'months', 'age_months', 'umur_bulan', 'bulan');
-  const iDay = idxOf('day', 'days', 'age_days');
-  const iLengthHeight = idxOf('length', 'height', 'length_cm', 'height_cm', 'tinggi_cm', 'tinggi', 'panjang');
+  const iMonth = idxOf('month', 'months', 'age_months', 'age_in_months', 'age_month', 'umur_bulan', 'bulan');
+  const iDay = idxOf('day', 'days', 'age_days', 'age_day');
+  const iLengthHeight = idxOf(
+    'length',
+    'height',
+    'length_cm',
+    'height_cm',
+    'tinggi_cm',
+    'tinggi',
+    'panjang'
+  );
 
   if (iL === -1 || iM === -1 || iS === -1 || (iMonth === -1 && iDay === -1 && iLengthHeight === -1)) {
     return {
@@ -221,7 +265,7 @@ export function parseWhoLmsGrid(
     }
 
     return {
-      rows,
+      rows: deduplicateParsedRows(rows),
       errors,
       needsContextSelection: true,
       detectedFromFilename,
@@ -274,7 +318,7 @@ export function parseWhoLmsGrid(
   }
 
   return {
-    rows,
+    rows: deduplicateParsedRows(rows),
     errors,
     needsContextSelection: true,
     detectedFromFilename,
@@ -292,25 +336,49 @@ function parseCsvTextToGrid(text: string): string[][] {
   return lines.map((line) => line.split(delimiter).map((c) => c.trim().replace(/^"|"$/g, '')));
 }
 
+function extractWorksheetGrid(sheet: ExcelJS.Worksheet): string[][] {
+  const grid: string[][] = [];
+  sheet.eachRow({ includeEmpty: false }, (row) => {
+    const rowValues: string[] = [];
+    const valuesLen = Array.isArray(row.values) ? row.values.length - 1 : 0;
+    const colCount = Math.max(row.cellCount, valuesLen, sheet.columnCount || 0);
+    for (let c = 1; c <= colCount; c++) {
+      rowValues.push(cellToString(row.getCell(c).value));
+    }
+    grid.push(rowValues);
+  });
+  return grid;
+}
+
+function sheetHasLmsHeader(grid: string[][]): boolean {
+  const nonEmpty = grid.filter((r) => r.some((c) => c.trim() !== ''));
+  for (let r = 0; r < Math.min(nonEmpty.length, 25); r++) {
+    const headers = nonEmpty[r].map(normalizeHeaderName);
+    if (headers.includes('l') && headers.includes('m') && headers.includes('s')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function readWhoLmsFileToGrid(file: File): Promise<string[][]> {
   const lowerName = file.name.toLowerCase();
   if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls')) {
     const buffer = await file.arrayBuffer();
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer);
-    const sheet = workbook.worksheets[0];
-    if (!sheet) return [];
+    if (workbook.worksheets.length === 0) return [];
 
-    const grid: string[][] = [];
-    sheet.eachRow({ includeEmpty: false }, (row) => {
-      const rowValues: string[] = [];
-      const colCount = row.cellCount;
-      for (let c = 1; c <= colCount; c++) {
-        rowValues.push(cellToString(row.getCell(c).value));
+    let fallbackGrid: string[][] = [];
+    for (let idx = 0; idx < workbook.worksheets.length; idx++) {
+      const sheet = workbook.worksheets[idx];
+      const grid = extractWorksheetGrid(sheet);
+      if (idx === 0) fallbackGrid = grid;
+      if (sheetHasLmsHeader(grid)) {
+        return grid;
       }
-      grid.push(rowValues);
-    });
-    return grid;
+    }
+    return fallbackGrid;
   }
 
   const text = await file.text();

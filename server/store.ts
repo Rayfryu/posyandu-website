@@ -36,6 +36,7 @@ import type {
   UserProfile,
   UserRole,
   VitaminRiwayatRecord,
+  WhoLmsBreakdown,
 } from '../src/lib/types';
 import type {
   CatatImunisasiInput,
@@ -1466,6 +1467,53 @@ export class PreviewMemoryStore {
     return this.parentLinks.some((pl) => pl.user_id === userId && pl.sasaran_id === sasaranId);
   }
 
+  private computeBalitaZScores(
+    lmsGender: WhoLmsRow[],
+    umurBulan: number,
+    bbKg: number | null,
+    tbCm: number | null,
+    caraUkur: 'berbaring' | 'berdiri' | null
+  ) {
+    let z_bbu: number | null = null;
+    let z_tbu: number | null = null;
+    let z_bbtb: number | null = null;
+
+    if (lmsGender.length > 0 && bbKg !== null) {
+      const bbuLms = interpolasiLms(
+        lmsGender.filter((r) => r.indikator === 'bbu' && r.acuan === 'umur_bulan'),
+        umurBulan
+      );
+      if (bbuLms) z_bbu = hitungZScoreLMS(bbKg, bbuLms);
+    }
+
+    if (lmsGender.length > 0 && tbCm !== null) {
+      const tbAdj = sesuaikanTinggiUntukLms(tbCm, umurBulan, caraUkur);
+      const tbuLms = interpolasiLms(
+        lmsGender.filter((r) => r.indikator === 'tbu' && r.acuan === 'umur_bulan'),
+        umurBulan
+      );
+      if (tbuLms) z_tbu = hitungZScoreLMS(tbAdj, tbuLms);
+
+      if (bbKg !== null) {
+        const bbtbLms = interpolasiLms(
+          lmsGender.filter((r) => r.indikator === 'bbtb' && r.acuan === 'tinggi_cm'),
+          tbAdj
+        );
+        if (bbtbLms) z_bbtb = hitungZScoreLMS(bbKg, bbtbLms);
+      }
+    }
+
+    return {
+      z_bbu,
+      z_tbu,
+      z_bbtb,
+      status_bbu: klasifikasiBBU(z_bbu),
+      status_tbu: klasifikasiTBU(z_tbu),
+      status_bbtb: klasifikasiBBTB(z_bbtb),
+      flag_bgm: isBGM(z_bbu),
+    };
+  }
+
   getKmsDetail(sasaranId: string): KmsDetailResponse {
     const raw = this.sasaran.get(sasaranId);
     if (!raw || raw.kategori !== 'balita') {
@@ -1485,6 +1533,17 @@ export class PreviewMemoryStore {
       const umurBulan = hg?.umur_bulan ?? hitungUmurBulan(child.tgl_lahir, sesi.tanggal).bulanPenuh;
       const kbmKey = Math.min(60, Math.max(0, umurBulan));
 
+      const fallbackZ =
+        lmsGender.length > 0 &&
+        ((peng.bb_kg !== null && hg?.z_bbu == null) ||
+          (peng.tb_cm !== null && (hg?.z_tbu == null || (peng.bb_kg !== null && hg?.z_bbtb == null))))
+          ? this.computeBalitaZScores(lmsGender, umurBulan, peng.bb_kg, peng.tb_cm, peng.cara_ukur)
+          : null;
+
+      const z_bbu = hg?.z_bbu ?? fallbackZ?.z_bbu ?? null;
+      const z_tbu = hg?.z_tbu ?? fallbackZ?.z_tbu ?? null;
+      const z_bbtb = hg?.z_bbtb ?? fallbackZ?.z_bbtb ?? null;
+
       history.push({
         kunjungan_id: k.id,
         sesi_id: k.sesi_id,
@@ -1497,16 +1556,16 @@ export class PreviewMemoryStore {
         lila_cm: peng.lila_cm,
         catatan: peng.catatan,
         kbm_gram: this.kbmRules.get(kbmKey) ?? 200,
-        z_bbu: hg?.z_bbu ?? null,
-        z_tbu: hg?.z_tbu ?? null,
-        z_bbtb: hg?.z_bbtb ?? null,
-        status_bbu: hg?.status_bbu ?? null,
-        status_tbu: hg?.status_tbu ?? null,
-        status_bbtb: hg?.status_bbtb ?? null,
+        z_bbu,
+        z_tbu,
+        z_bbtb,
+        status_bbu: hg?.status_bbu ?? (z_bbu !== null ? klasifikasiBBU(z_bbu) : null),
+        status_tbu: hg?.status_tbu ?? (z_tbu !== null ? klasifikasiTBU(z_tbu) : null),
+        status_bbtb: hg?.status_bbtb ?? (z_bbtb !== null ? klasifikasiBBTB(z_bbtb) : null),
         kenaikan_bb_gram: hg?.kenaikan_bb_gram ?? null,
         status_nt: hg?.status_nt ?? null,
         flag_2t: hg?.flag_2t ?? false,
-        flag_bgm: hg?.flag_bgm ?? false,
+        flag_bgm: (hg?.flag_bgm ?? false) || isBGM(z_bbu),
       });
     }
 
@@ -1534,8 +1593,25 @@ export class PreviewMemoryStore {
     const kbmRules: KbmRuleRow[] = Array.from(this.kbmRules.entries())
       .map(([umur_bulan, kbm_gram]) => ({ umur_bulan, kbm_gram }))
       .sort((a, b) => a.umur_bulan - b.umur_bulan);
+
+    const whoLmsBreakdown: WhoLmsBreakdown = {
+      bbu_L: 0,
+      bbu_P: 0,
+      tbu_L: 0,
+      tbu_P: 0,
+      bbtb_L: 0,
+      bbtb_P: 0,
+    };
+    for (const r of this.whoLms) {
+      const key = `${r.indikator}_${r.jenis_kelamin}` as keyof WhoLmsBreakdown;
+      if (key in whoLmsBreakdown) {
+        whoLmsBreakdown[key] += 1;
+      }
+    }
+
     return {
       whoLmsCount: this.whoLms.length,
+      whoLmsBreakdown,
       kbmRules,
       imunisasiCount: this.imunisasiMaster.size,
     };
@@ -1753,9 +1829,9 @@ export class PreviewMemoryStore {
     return record;
   }
 
-  importWhoLms(userId: string, rows: WhoLmsRow[]): { importedCount: number } {
+  importWhoLms(userId: string, rows: WhoLmsRow[]): { importedCount: number; recalculatedCount: number } {
     const keyOf = (r: WhoLmsRow) =>
-      `${r.indikator}|${r.jenis_kelamin}|${r.acuan}|${r.nilai_acuan}`;
+      `${r.indikator}|${r.jenis_kelamin}|${r.acuan}|${Math.round(r.nilai_acuan * 100) / 100}`;
     const map = new Map<string, WhoLmsRow>();
     for (const existing of this.whoLms) {
       map.set(keyOf(existing), existing);
@@ -1764,8 +1840,47 @@ export class PreviewMemoryStore {
       map.set(keyOf(row), row);
     }
     this.whoLms = Array.from(map.values());
+
+    let recalculatedCount = 0;
+    const now = new Date().toISOString();
+    for (const k of this.kunjungan.values()) {
+      const sasaran = this.sasaran.get(k.sasaran_id);
+      const sesi = this.sesiPosyandu.get(k.sesi_id);
+      const peng = this.pengukuran.get(k.id);
+      if (!sasaran || sasaran.kategori !== 'balita' || !sesi || !peng) continue;
+
+      const lmsGender = this.whoLms.filter((r) => r.jenis_kelamin === sasaran.jenis_kelamin);
+      const { bulanPenuh } = hitungUmurBulan(sasaran.tgl_lahir, sesi.tanggal);
+      const computed = this.computeBalitaZScores(
+        lmsGender,
+        bulanPenuh,
+        peng.bb_kg,
+        peng.tb_cm,
+        peng.cara_ukur
+      );
+      const existingHg = this.hasilGizi.get(k.id);
+      const nextHg: HasilGiziRecord = {
+        id: existingHg?.id ?? crypto.randomUUID(),
+        kunjungan_id: k.id,
+        umur_bulan: existingHg?.umur_bulan ?? bulanPenuh,
+        z_bbu: computed.z_bbu ?? existingHg?.z_bbu ?? null,
+        z_tbu: computed.z_tbu ?? existingHg?.z_tbu ?? null,
+        z_bbtb: computed.z_bbtb ?? existingHg?.z_bbtb ?? null,
+        status_bbu: computed.status_bbu ?? existingHg?.status_bbu ?? null,
+        status_tbu: computed.status_tbu ?? existingHg?.status_tbu ?? null,
+        status_bbtb: computed.status_bbtb ?? existingHg?.status_bbtb ?? null,
+        kenaikan_bb_gram: existingHg?.kenaikan_bb_gram ?? null,
+        status_nt: existingHg?.status_nt ?? null,
+        flag_2t: existingHg?.flag_2t ?? false,
+        flag_bgm: computed.z_bbu !== null ? computed.flag_bgm : existingHg?.flag_bgm ?? false,
+        dihitung_at: now,
+      };
+      this.hasilGizi.set(k.id, nextHg);
+      recalculatedCount += 1;
+    }
+
     this.addAuditLog(userId, 'IMPORT_WHO_LMS', 'who_lms', null);
-    return { importedCount: rows.length };
+    return { importedCount: rows.length, recalculatedCount };
   }
 
   updateKbmRules(userId: string, rules: KbmRuleRow[]): KbmRuleRow[] {

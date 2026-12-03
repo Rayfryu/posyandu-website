@@ -223,7 +223,11 @@ export function KmsDetailPage() {
                   />
                 ) : (
                   <p className="text-sm text-slate-500">
-                    {latest ? 'Menunggu data acuan WHO' : 'Belum diukur'}
+                    {latest
+                      ? latest.bb_kg === null
+                        ? 'Berat badan belum diisi'
+                        : 'Menunggu data acuan WHO'
+                      : 'Belum diukur'}
                   </p>
                 )}
               </SurfaceCard>
@@ -237,7 +241,11 @@ export function KmsDetailPage() {
                   />
                 ) : (
                   <p className="text-sm text-slate-500">
-                    {latest ? 'Menunggu data acuan WHO' : 'Belum diukur'}
+                    {latest
+                      ? latest.tb_cm === null
+                        ? 'Tinggi badan belum diisi'
+                        : 'Menunggu data acuan WHO'
+                      : 'Belum diukur'}
                   </p>
                 )}
               </SurfaceCard>
@@ -251,7 +259,11 @@ export function KmsDetailPage() {
                   />
                 ) : (
                   <p className="text-sm text-slate-500">
-                    {latest ? 'Menunggu data acuan WHO' : 'Belum diukur'}
+                    {latest
+                      ? latest.bb_kg === null || latest.tb_cm === null
+                        ? 'Berat & tinggi badan belum lengkap'
+                        : 'Menunggu data acuan WHO'
+                      : 'Belum diukur'}
                   </p>
                 )}
               </SurfaceCard>
@@ -293,6 +305,7 @@ export function KmsDetailPage() {
 
               <KmsChart
                 indicator={activeTab}
+                jenisKelamin={data.child.jenis_kelamin}
                 bands={data.lmsBands[activeTab]}
                 history={data.history}
               />

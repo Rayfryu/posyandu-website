@@ -197,8 +197,18 @@ export interface KbmRuleRow {
   kbm_gram: number;
 }
 
+export interface WhoLmsBreakdown {
+  bbu_L: number;
+  bbu_P: number;
+  tbu_L: number;
+  tbu_P: number;
+  bbtb_L: number;
+  bbtb_P: number;
+}
+
 export interface ReferensiStatusResponse {
   whoLmsCount: number;
+  whoLmsBreakdown?: WhoLmsBreakdown;
   kbmRules: KbmRuleRow[];
   imunisasiCount: number;
 }

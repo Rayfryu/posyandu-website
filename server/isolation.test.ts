@@ -155,4 +155,89 @@ describe('Isolasi Data Orang Tua (PreviewMemoryStore)', () => {
     expect(second.parentAccount?.nama).toBe('Ibu Baru');
     expect(second.parentAccount?.pin_awal).toMatch(/^\d{6}$/);
   });
+
+  it('Menghitung ulang status gizi & KMS otomatis ketika data WHO LMS diimpor setelah anak ditimbang', () => {
+    const store = new PreviewMemoryStore();
+    const adminRes = store.bootstrapInitialAdmin({
+      nama: 'Admin Posyandu',
+      email: 'admin@posyandu.local',
+      password: 'PasswordKuat123!',
+      includeDemoRoles: false,
+    });
+    const adminId = adminRes.admin.id;
+
+    const child = store.createSasaran(adminId, {
+      kategori: 'balita',
+      nik: '3201010101240099',
+      nama: 'Rayhan Uji',
+      jenis_kelamin: 'L',
+      tgl_lahir: '2025-01-01',
+      alamat: 'Jl. Melati 9',
+      rt: '01',
+      rw: '01',
+      no_hp: '081234567890',
+      status_aktif: true,
+      balita_detail: {
+        nama_ibu: 'Ibu Rayhan',
+        nama_ayah: '',
+        no_kk: '',
+        anak_ke: 1,
+        bb_lahir_kg: 3.3,
+        pb_lahir_cm: 50,
+        punya_kms: true,
+      },
+      buat_akun_ortu: false,
+    });
+
+    const sesi = store.bukaSesi(adminId, '2025-03-01', 'Posyandu Uji');
+    const checkin = store.daftarHadir(adminId, sesi.id, child.item.id);
+    const beforeImport = store.upsertPengukuran(adminId, {
+      kunjungan_id: checkin.id,
+      bb_kg: 5.6,
+      tb_cm: 58.4,
+      cara_ukur: 'berbaring',
+      lingkar_kepala_cm: null,
+      lila_cm: null,
+      tekanan_darah_sistol: null,
+      tekanan_darah_diastol: null,
+      gula_darah: null,
+      tfu_cm: null,
+      djj: null,
+      catatan: '',
+    });
+
+    expect(beforeImport.whoLmsMissing).toBe(true);
+    expect(beforeImport.hasilGizi?.status_bbu).toBeNull();
+
+    // Impor data WHO LMS setelah penimbangan tercatat
+    const importRes = store.importWhoLms(adminId, [
+      { indikator: 'bbu', jenis_kelamin: 'L', acuan: 'umur_bulan', nilai_acuan: 1, L: 0.2297, M: 4.4709, S: 0.13395 },
+      { indikator: 'bbu', jenis_kelamin: 'L', acuan: 'umur_bulan', nilai_acuan: 2, L: 0.197, M: 5.5675, S: 0.12385 },
+      { indikator: 'bbu', jenis_kelamin: 'L', acuan: 'umur_bulan', nilai_acuan: 3, L: 0.1738, M: 6.3762, S: 0.11727 },
+      { indikator: 'tbu', jenis_kelamin: 'L', acuan: 'umur_bulan', nilai_acuan: 2, L: 1, M: 58.4249, S: 0.03484 },
+      { indikator: 'bbtb', jenis_kelamin: 'L', acuan: 'tinggi_cm', nilai_acuan: 58.0, L: -0.3521, M: 5.45, S: 0.085 },
+      { indikator: 'bbtb', jenis_kelamin: 'L', acuan: 'tinggi_cm', nilai_acuan: 59.0, L: -0.3521, M: 5.75, S: 0.085 },
+    ]);
+
+    expect(importRes.importedCount).toBe(6);
+    expect(importRes.recalculatedCount).toBe(1);
+
+    const kms = store.getKmsDetail(child.item.id);
+    expect(kms.whoLmsCount).toBe(6);
+    expect(kms.lmsBands.bbu.length).toBe(3);
+    expect(kms.history[0].z_bbu).not.toBeNull();
+    expect(kms.history[0].status_bbu).toBe('Berat badan normal');
+    expect(kms.history[0].status_tbu).toBe('Normal');
+    expect(kms.history[0].status_bbtb).toBe('Gizi baik');
+
+    const status = store.getReferensiStatus();
+    expect(status.whoLmsBreakdown).toEqual({
+      bbu_L: 3,
+      bbu_P: 0,
+      tbu_L: 1,
+      tbu_P: 0,
+      bbtb_L: 2,
+      bbtb_P: 0,
+    });
+  });
 });

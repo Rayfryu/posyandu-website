@@ -60,4 +60,26 @@ describe('WHO LMS Excel/CSV Parser', () => {
     expect(res.errors).toHaveLength(0);
     expect(res.rows.map((r) => r.nilai_acuan)).toEqual([0, 1, 2]);
   });
+
+  it('mendukung judul bertingkat, deduplikasi nilai_acuan kembar, dan nama file lengkap WHO', () => {
+    expect(guessContextFromFilename('weight-for-age-boys.xlsx')).toEqual({
+      indikator: 'bbu',
+      jenis_kelamin: 'L',
+    });
+
+    const grid = [
+      ['WHO Child Growth Standards'],
+      ['Weight-for-age BOYS'],
+      ['', 'Month', 'L', 'M', 'S'],
+      ['', '0', '0.3487', '3.3464', '0.14602'],
+      ['', '0', '0.3487', '3.3464', '0.14602'],
+      ['', '1', '0.2297', '4.4709', '0.13395'],
+    ];
+
+    const res = parseWhoLmsGrid(grid, undefined, 'weight-for-age-boys.xlsx');
+    expect(res.errors).toHaveLength(0);
+    expect(res.rows).toHaveLength(2);
+    expect(res.rows[0].indikator).toBe('bbu');
+    expect(res.rows[0].jenis_kelamin).toBe('L');
+  });
 });

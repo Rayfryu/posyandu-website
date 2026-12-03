@@ -108,7 +108,99 @@ import type {
   UserProfile,
   UserRole,
   VitaminRiwayatRecord,
+  WhoLmsBreakdown,
 } from '../src/lib/types';
+
+async function fetchAllWhoLmsRows(
+  admin: ReturnType<typeof createSupabaseAdminClient>,
+  jenisKelamin?: 'L' | 'P'
+): Promise<WhoLmsRow[]> {
+  const pageSize = 1000;
+  const allRows: WhoLmsRow[] = [];
+  let offset = 0;
+
+  while (true) {
+    let query = admin
+      .from('who_lms')
+      .select('indikator, jenis_kelamin, acuan, nilai_acuan, L, M, S')
+      .order('indikator', { ascending: true })
+      .order('jenis_kelamin', { ascending: true })
+      .order('acuan', { ascending: true })
+      .order('nilai_acuan', { ascending: true })
+      .range(offset, offset + pageSize - 1);
+
+    if (jenisKelamin) {
+      query = query.eq('jenis_kelamin', jenisKelamin);
+    }
+
+    const { data, error } = await query;
+    if (error || !data || data.length === 0) break;
+
+    for (const r of data) {
+      allRows.push({
+        indikator: r.indikator,
+        jenis_kelamin: r.jenis_kelamin,
+        acuan: r.acuan,
+        nilai_acuan: Number(r.nilai_acuan),
+        L: Number(r.L),
+        M: Number(r.M),
+        S: Number(r.S),
+      });
+    }
+
+    if (data.length < pageSize) break;
+    offset += pageSize;
+  }
+
+  return allRows;
+}
+
+function computeBalitaZScoresFromLms(
+  lmsGender: WhoLmsRow[],
+  umurBulan: number,
+  bbKg: number | null,
+  tbCm: number | null,
+  caraUkur: 'berbaring' | 'berdiri' | null
+) {
+  let z_bbu: number | null = null;
+  let z_tbu: number | null = null;
+  let z_bbtb: number | null = null;
+
+  if (lmsGender.length > 0 && bbKg !== null) {
+    const bbuLms = interpolasiLms(
+      lmsGender.filter((r) => r.indikator === 'bbu' && r.acuan === 'umur_bulan'),
+      umurBulan
+    );
+    if (bbuLms) z_bbu = hitungZScoreLMS(bbKg, bbuLms);
+  }
+
+  if (lmsGender.length > 0 && tbCm !== null) {
+    const tbAdj = sesuaikanTinggiUntukLms(tbCm, umurBulan, caraUkur);
+    const tbuLms = interpolasiLms(
+      lmsGender.filter((r) => r.indikator === 'tbu' && r.acuan === 'umur_bulan'),
+      umurBulan
+    );
+    if (tbuLms) z_tbu = hitungZScoreLMS(tbAdj, tbuLms);
+
+    if (bbKg !== null) {
+      const bbtbLms = interpolasiLms(
+        lmsGender.filter((r) => r.indikator === 'bbtb' && r.acuan === 'tinggi_cm'),
+        tbAdj
+      );
+      if (bbtbLms) z_bbtb = hitungZScoreLMS(bbKg, bbtbLms);
+    }
+  }
+
+  return {
+    z_bbu,
+    z_tbu,
+    z_bbtb,
+    status_bbu: klasifikasiBBU(z_bbu),
+    status_tbu: klasifikasiTBU(z_tbu),
+    status_bbtb: klasifikasiBBTB(z_bbtb),
+    flag_bgm: isBGM(z_bbu),
+  };
+}
 
 const bootstrapSchema = z.object({
   nama: z.string().trim().min(3, 'Nama lengkap minimal 3 karakter').max(100),
@@ -2386,55 +2478,20 @@ export function createApiApp(): express.Express {
         if (sasaranObj.kategori === 'balita') {
           const { bulanPenuh } = hitungUmurBulan(sasaranObj.tgl_lahir, sesiObj.tanggal);
 
-          const { data: lmsRows } = await admin
-            .from('who_lms')
-            .select('indikator, jenis_kelamin, acuan, nilai_acuan, L, M, S')
-            .eq('jenis_kelamin', sasaranObj.jenis_kelamin);
-
-          const typedLms: WhoLmsRow[] = (lmsRows ?? []).map((r) => ({
-            indikator: r.indikator,
-            jenis_kelamin: r.jenis_kelamin,
-            acuan: r.acuan,
-            nilai_acuan: Number(r.nilai_acuan),
-            L: Number(r.L),
-            M: Number(r.M),
-            S: Number(r.S),
-          }));
+          const typedLms = await fetchAllWhoLmsRows(
+            admin,
+            sasaranObj.jenis_kelamin as 'L' | 'P'
+          );
 
           whoLmsMissing = typedLms.length === 0;
 
-          let z_bbu: number | null = null;
-          let z_tbu: number | null = null;
-          let z_bbtb: number | null = null;
-
-          if (typedLms.length > 0 && parsed.data.bb_kg !== null) {
-            const bbuLms = interpolasiLms(
-              typedLms.filter((r) => r.indikator === 'bbu' && r.acuan === 'umur_bulan'),
-              bulanPenuh
-            );
-            if (bbuLms) z_bbu = hitungZScoreLMS(parsed.data.bb_kg, bbuLms);
-          }
-
-          if (typedLms.length > 0 && parsed.data.tb_cm !== null) {
-            const tbAdj = sesuaikanTinggiUntukLms(
-              parsed.data.tb_cm,
-              bulanPenuh,
-              parsed.data.cara_ukur
-            );
-            const tbuLms = interpolasiLms(
-              typedLms.filter((r) => r.indikator === 'tbu' && r.acuan === 'umur_bulan'),
-              bulanPenuh
-            );
-            if (tbuLms) z_tbu = hitungZScoreLMS(tbAdj, tbuLms);
-
-            if (parsed.data.bb_kg !== null) {
-              const bbtbLms = interpolasiLms(
-                typedLms.filter((r) => r.indikator === 'bbtb' && r.acuan === 'tinggi_cm'),
-                tbAdj
-              );
-              if (bbtbLms) z_bbtb = hitungZScoreLMS(parsed.data.bb_kg, bbtbLms);
-            }
-          }
+          const { z_bbu, z_tbu, z_bbtb } = computeBalitaZScoresFromLms(
+            typedLms,
+            bulanPenuh,
+            parsed.data.bb_kg,
+            parsed.data.tb_cm,
+            parsed.data.cara_ukur
+          );
 
           // Ambil pengukuran sebelumnya untuk evaluasi N/T/O/B
           const { data: prevVisits } = await admin
@@ -2556,18 +2613,67 @@ export function createApiApp(): express.Express {
 
       try {
         const admin = createSupabaseAdminClient();
-        const [{ count: whoLmsCount }, { data: kbmRules }, { count: imunisasiCount }] =
-          await Promise.all([
-            admin.from('who_lms').select('id', { count: 'exact', head: true }),
-            admin
-              .from('kbm_rules')
-              .select('umur_bulan, kbm_gram')
-              .order('umur_bulan', { ascending: true }),
-            admin.from('imunisasi_master').select('id', { count: 'exact', head: true }),
-          ]);
+        const [
+          { count: whoLmsCount },
+          { data: kbmRules },
+          { count: imunisasiCount },
+          { count: bbuL },
+          { count: bbuP },
+          { count: tbuL },
+          { count: tbuP },
+          { count: bbtbL },
+          { count: bbtbP },
+        ] = await Promise.all([
+          admin.from('who_lms').select('id', { count: 'exact', head: true }),
+          admin
+            .from('kbm_rules')
+            .select('umur_bulan, kbm_gram')
+            .order('umur_bulan', { ascending: true }),
+          admin.from('imunisasi_master').select('id', { count: 'exact', head: true }),
+          admin
+            .from('who_lms')
+            .select('id', { count: 'exact', head: true })
+            .eq('indikator', 'bbu')
+            .eq('jenis_kelamin', 'L'),
+          admin
+            .from('who_lms')
+            .select('id', { count: 'exact', head: true })
+            .eq('indikator', 'bbu')
+            .eq('jenis_kelamin', 'P'),
+          admin
+            .from('who_lms')
+            .select('id', { count: 'exact', head: true })
+            .eq('indikator', 'tbu')
+            .eq('jenis_kelamin', 'L'),
+          admin
+            .from('who_lms')
+            .select('id', { count: 'exact', head: true })
+            .eq('indikator', 'tbu')
+            .eq('jenis_kelamin', 'P'),
+          admin
+            .from('who_lms')
+            .select('id', { count: 'exact', head: true })
+            .eq('indikator', 'bbtb')
+            .eq('jenis_kelamin', 'L'),
+          admin
+            .from('who_lms')
+            .select('id', { count: 'exact', head: true })
+            .eq('indikator', 'bbtb')
+            .eq('jenis_kelamin', 'P'),
+        ]);
+
+        const whoLmsBreakdown: WhoLmsBreakdown = {
+          bbu_L: bbuL ?? 0,
+          bbu_P: bbuP ?? 0,
+          tbu_L: tbuL ?? 0,
+          tbu_P: tbuP ?? 0,
+          bbtb_L: bbtbL ?? 0,
+          bbtb_P: bbtbP ?? 0,
+        };
 
         res.json({
           whoLmsCount: whoLmsCount ?? 0,
+          whoLmsBreakdown,
           kbmRules: (kbmRules ?? []) as KbmRuleRow[],
           imunisasiCount: imunisasiCount ?? 0,
         });
@@ -2600,9 +2706,17 @@ export function createApiApp(): express.Express {
 
       try {
         const admin = createSupabaseAdminClient();
+        const dedupMap = new Map<string, (typeof parsed.data.rows)[number]>();
+        for (const r of parsed.data.rows) {
+          const roundedAcuan = Math.round(r.nilai_acuan * 100) / 100;
+          const key = `${r.indikator}|${r.jenis_kelamin}|${r.acuan}|${roundedAcuan.toFixed(2)}`;
+          dedupMap.set(key, { ...r, nilai_acuan: roundedAcuan });
+        }
+        const uniqueRows = Array.from(dedupMap.values());
+
         const chunkSize = 500;
-        for (let i = 0; i < parsed.data.rows.length; i += chunkSize) {
-          const chunk = parsed.data.rows.slice(i, i + chunkSize).map((r) => ({
+        for (let i = 0; i < uniqueRows.length; i += chunkSize) {
+          const chunk = uniqueRows.slice(i, i + chunkSize).map((r) => ({
             indikator: r.indikator,
             jenis_kelamin: r.jenis_kelamin,
             acuan: r.acuan,
@@ -2621,6 +2735,88 @@ export function createApiApp(): express.Express {
           }
         }
 
+        // Hitung ulang hasil_gizi balita yang sudah pernah ditimbang sebelum data WHO diimpor
+        let recalculatedCount = 0;
+        const allLms = await fetchAllWhoLmsRows(admin);
+        const { data: visitRows } = await admin
+          .from('kunjungan')
+          .select(
+            `
+            id,
+            sasaran!inner ( kategori, jenis_kelamin, tgl_lahir ),
+            sesi_posyandu!inner ( tanggal ),
+            pengukuran!inner ( bb_kg, tb_cm, cara_ukur ),
+            hasil_gizi ( id, umur_bulan, z_bbu, z_tbu, z_bbtb, status_bbu, status_tbu, status_bbtb, kenaikan_bb_gram, status_nt, flag_2t, flag_bgm )
+          `
+          )
+          .eq('sasaran.kategori', 'balita');
+
+        if (visitRows && visitRows.length > 0 && allLms.length > 0) {
+          const nowIso = new Date().toISOString();
+          const hgUpserts: Array<Record<string, unknown>> = [];
+
+          for (const vr of visitRows) {
+            const sasObj = Array.isArray(vr.sasaran) ? vr.sasaran[0] : vr.sasaran;
+            const sesiObj = Array.isArray(vr.sesi_posyandu)
+              ? vr.sesi_posyandu[0]
+              : vr.sesi_posyandu;
+            const pengObj = Array.isArray(vr.pengukuran) ? vr.pengukuran[0] : vr.pengukuran;
+            const hgObj = Array.isArray(vr.hasil_gizi) ? vr.hasil_gizi[0] : vr.hasil_gizi;
+            if (!sasObj || !sesiObj?.tanggal || !pengObj) continue;
+
+            const lmsGender = allLms.filter((r) => r.jenis_kelamin === sasObj.jenis_kelamin);
+            if (lmsGender.length === 0) continue;
+
+            const { bulanPenuh } = hitungUmurBulan(sasObj.tgl_lahir, sesiObj.tanggal);
+            const bbKg = pengObj.bb_kg !== null ? Number(pengObj.bb_kg) : null;
+            const tbCm = pengObj.tb_cm !== null ? Number(pengObj.tb_cm) : null;
+            const computed = computeBalitaZScoresFromLms(
+              lmsGender,
+              bulanPenuh,
+              bbKg,
+              tbCm,
+              (pengObj.cara_ukur as 'berbaring' | 'berdiri' | null) ?? null
+            );
+
+            const nextZ_bbu =
+              computed.z_bbu ??
+              (hgObj?.z_bbu !== null && hgObj?.z_bbu !== undefined ? Number(hgObj.z_bbu) : null);
+            const nextZ_tbu =
+              computed.z_tbu ??
+              (hgObj?.z_tbu !== null && hgObj?.z_tbu !== undefined ? Number(hgObj.z_tbu) : null);
+            const nextZ_bbtb =
+              computed.z_bbtb ??
+              (hgObj?.z_bbtb !== null && hgObj?.z_bbtb !== undefined ? Number(hgObj.z_bbtb) : null);
+
+            hgUpserts.push({
+              kunjungan_id: vr.id,
+              umur_bulan: hgObj?.umur_bulan ?? bulanPenuh,
+              z_bbu: nextZ_bbu,
+              z_tbu: nextZ_tbu,
+              z_bbtb: nextZ_bbtb,
+              status_bbu: computed.status_bbu ?? hgObj?.status_bbu ?? null,
+              status_tbu: computed.status_tbu ?? hgObj?.status_tbu ?? null,
+              status_bbtb: computed.status_bbtb ?? hgObj?.status_bbtb ?? null,
+              kenaikan_bb_gram: hgObj?.kenaikan_bb_gram ?? null,
+              status_nt: hgObj?.status_nt ?? null,
+              flag_2t: Boolean(hgObj?.flag_2t),
+              flag_bgm: nextZ_bbu !== null ? isBGM(nextZ_bbu) : Boolean(hgObj?.flag_bgm),
+              dihitung_at: nowIso,
+              created_by: user.id,
+            });
+          }
+
+          for (let i = 0; i < hgUpserts.length; i += 200) {
+            const batch = hgUpserts.slice(i, i + 200);
+            const { error: hgUpsertErr } = await admin
+              .from('hasil_gizi')
+              .upsert(batch, { onConflict: 'kunjungan_id' });
+            if (!hgUpsertErr) {
+              recalculatedCount += batch.length;
+            }
+          }
+        }
+
         await admin.from('audit_log').insert({
           user_id: user.id,
           aksi: 'IMPORT_WHO_LMS',
@@ -2629,7 +2825,7 @@ export function createApiApp(): express.Express {
           created_by: user.id,
         });
 
-        res.json({ importedCount: parsed.data.rows.length });
+        res.json({ importedCount: uniqueRows.length, recalculatedCount });
       } catch {
         res.status(500).json({ error: 'Gagal mengimpor data WHO LMS.' });
       }
@@ -2775,11 +2971,8 @@ export function createApiApp(): express.Express {
           ibu_detail: null,
         };
 
-        const [{ data: lmsRows }, { data: kbmRows }, { data: visitRows }] = await Promise.all([
-          admin
-            .from('who_lms')
-            .select('indikator, jenis_kelamin, acuan, nilai_acuan, L, M, S')
-            .eq('jenis_kelamin', child.jenis_kelamin),
+        const [typedLms, { data: kbmRows }, { data: visitRows }] = await Promise.all([
+          fetchAllWhoLmsRows(admin, child.jenis_kelamin as 'L' | 'P'),
           admin.from('kbm_rules').select('umur_bulan, kbm_gram'),
           admin
             .from('kunjungan')
@@ -2799,16 +2992,6 @@ export function createApiApp(): express.Express {
           kbmMap.set(r.umur_bulan, r.kbm_gram);
         }
 
-        const typedLms: WhoLmsRow[] = (lmsRows ?? []).map((r) => ({
-          indikator: r.indikator,
-          jenis_kelamin: r.jenis_kelamin,
-          acuan: r.acuan,
-          nilai_acuan: Number(r.nilai_acuan),
-          L: Number(r.L),
-          M: Number(r.M),
-          S: Number(r.S),
-        }));
-
         const history: KmsMeasurementPoint[] = [];
         for (const vr of visitRows ?? []) {
           const sesiObj = Array.isArray(vr.sesi_posyandu)
@@ -2821,31 +3004,51 @@ export function createApiApp(): express.Express {
           const umurBulan =
             hgObj?.umur_bulan ?? hitungUmurBulan(child.tgl_lahir, sesiObj.tanggal).bulanPenuh;
           const kbmKey = Math.min(60, Math.max(0, umurBulan));
+          const bbKg = pengObj.bb_kg !== null ? Number(pengObj.bb_kg) : null;
+          const tbCm = pengObj.tb_cm !== null ? Number(pengObj.tb_cm) : null;
+          const caraUkur = (pengObj.cara_ukur as 'berbaring' | 'berdiri' | null) ?? null;
+
+          const storedZ_bbu =
+            hgObj?.z_bbu !== null && hgObj?.z_bbu !== undefined ? Number(hgObj.z_bbu) : null;
+          const storedZ_tbu =
+            hgObj?.z_tbu !== null && hgObj?.z_tbu !== undefined ? Number(hgObj.z_tbu) : null;
+          const storedZ_bbtb =
+            hgObj?.z_bbtb !== null && hgObj?.z_bbtb !== undefined ? Number(hgObj.z_bbtb) : null;
+
+          const fallbackZ =
+            typedLms.length > 0 &&
+            ((bbKg !== null && storedZ_bbu === null) ||
+              (tbCm !== null && (storedZ_tbu === null || (bbKg !== null && storedZ_bbtb === null))))
+              ? computeBalitaZScoresFromLms(typedLms, umurBulan, bbKg, tbCm, caraUkur)
+              : null;
+
+          const z_bbu = storedZ_bbu ?? fallbackZ?.z_bbu ?? null;
+          const z_tbu = storedZ_tbu ?? fallbackZ?.z_tbu ?? null;
+          const z_bbtb = storedZ_bbtb ?? fallbackZ?.z_bbtb ?? null;
 
           history.push({
             kunjungan_id: vr.id,
             sesi_id: vr.sesi_id,
             tanggal: sesiObj.tanggal,
             umur_bulan: umurBulan,
-            bb_kg: pengObj.bb_kg !== null ? Number(pengObj.bb_kg) : null,
-            tb_cm: pengObj.tb_cm !== null ? Number(pengObj.tb_cm) : null,
-            cara_ukur: pengObj.cara_ukur ?? null,
+            bb_kg: bbKg,
+            tb_cm: tbCm,
+            cara_ukur: caraUkur,
             lingkar_kepala_cm:
               pengObj.lingkar_kepala_cm !== null ? Number(pengObj.lingkar_kepala_cm) : null,
             lila_cm: pengObj.lila_cm !== null ? Number(pengObj.lila_cm) : null,
             catatan: pengObj.catatan ?? '',
             kbm_gram: kbmMap.get(kbmKey) ?? 200,
-            z_bbu: hgObj?.z_bbu !== null && hgObj?.z_bbu !== undefined ? Number(hgObj.z_bbu) : null,
-            z_tbu: hgObj?.z_tbu !== null && hgObj?.z_tbu !== undefined ? Number(hgObj.z_tbu) : null,
-            z_bbtb:
-              hgObj?.z_bbtb !== null && hgObj?.z_bbtb !== undefined ? Number(hgObj.z_bbtb) : null,
-            status_bbu: hgObj?.status_bbu ?? null,
-            status_tbu: hgObj?.status_tbu ?? null,
-            status_bbtb: hgObj?.status_bbtb ?? null,
+            z_bbu,
+            z_tbu,
+            z_bbtb,
+            status_bbu: hgObj?.status_bbu ?? (z_bbu !== null ? klasifikasiBBU(z_bbu) : null),
+            status_tbu: hgObj?.status_tbu ?? (z_tbu !== null ? klasifikasiTBU(z_tbu) : null),
+            status_bbtb: hgObj?.status_bbtb ?? (z_bbtb !== null ? klasifikasiBBTB(z_bbtb) : null),
             kenaikan_bb_gram: hgObj?.kenaikan_bb_gram ?? null,
             status_nt: (hgObj?.status_nt as KmsMeasurementPoint['status_nt']) ?? null,
             flag_2t: Boolean(hgObj?.flag_2t),
-            flag_bgm: Boolean(hgObj?.flag_bgm),
+            flag_bgm: Boolean(hgObj?.flag_bgm) || isBGM(z_bbu),
           });
         }
 

@@ -29,10 +29,12 @@ interface ChartPoint {
 
 export function KmsChart({
   indicator,
+  jenisKelamin,
   bands,
   history,
 }: {
   indicator: KmsIndicatorTab;
+  jenisKelamin?: 'L' | 'P';
   bands: KmsBandPointType[];
   history: KmsMeasurementPoint[];
 }) {
@@ -114,8 +116,14 @@ export function KmsChart({
         <div className="rounded-xl border border-primary-200 bg-primary-50/50 p-3.5 flex items-start gap-2.5 text-sm text-primary-900">
           <Info className="w-4 h-4 text-primary-600 shrink-0 mt-0.5" />
           <span>
-            Data acuan WHO belum diimpor — menampilkan garis pertumbuhan aktual anak (pink). Impor
-            dataset WHO LMS resmi di Pengaturan Admin untuk menampilkan pita referensi -3 SD s.d. +3 SD.
+            Data acuan WHO untuk indikator{' '}
+            <strong>
+              {indicator === 'bbu' ? 'BB/U' : indicator === 'tbu' ? 'TB/U' : 'BB/TB'}
+            </strong>{' '}
+            ({jenisKelamin === 'P' ? 'Perempuan' : 'Laki-laki'}) belum tersedia di database —
+            menampilkan garis pertumbuhan aktual anak (pink). Impor file Excel/CSV WHO untuk
+            indikator dan jenis kelamin ini di Pengaturan Admin agar pita referensi -3 SD s.d. +3
+            SD dan status Z-score muncul.
           </span>
         </div>
       )}

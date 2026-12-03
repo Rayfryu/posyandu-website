@@ -96,14 +96,21 @@ export function ReferensiMedisSection() {
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const res = await apiFetch<{ importedCount: number }>('/api/referensi/who-lms/import', {
-        method: 'POST',
-        body: JSON.stringify({ rows: parsedResult.rows }),
-      });
+      const res = await apiFetch<{ importedCount: number; recalculatedCount?: number }>(
+        '/api/referensi/who-lms/import',
+        {
+          method: 'POST',
+          body: JSON.stringify({ rows: parsedResult.rows }),
+        }
+      );
       setRawGrid(null);
       setSelectedFilename('');
       setParsedResult(null);
-      setSuccessMsg(`${res.importedCount} baris data WHO LMS berhasil diimpor ke database.`);
+      const recalcText =
+        res.recalculatedCount && res.recalculatedCount > 0
+          ? ` (${res.recalculatedCount} riwayat penimbangan balita otomatis dihitung ulang).`
+          : '.';
+      setSuccessMsg(`${res.importedCount} baris data WHO LMS berhasil diimpor ke database${recalcText}`);
       await loadStatus();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal mengimpor data WHO LMS.');
@@ -163,6 +170,33 @@ export function ReferensiMedisSection() {
             <span>Unduh Header CSV</span>
           </Button>
         </div>
+
+        {status?.whoLmsBreakdown && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+            {[
+              { label: 'BB/U (Laki-laki)', count: status.whoLmsBreakdown.bbu_L },
+              { label: 'BB/U (Perempuan)', count: status.whoLmsBreakdown.bbu_P },
+              { label: 'TB/U (Laki-laki)', count: status.whoLmsBreakdown.tbu_L },
+              { label: 'TB/U (Perempuan)', count: status.whoLmsBreakdown.tbu_P },
+              { label: 'BB/TB (Laki-laki)', count: status.whoLmsBreakdown.bbtb_L },
+              { label: 'BB/TB (Perempuan)', count: status.whoLmsBreakdown.bbtb_P },
+            ].map((slot) => (
+              <div
+                key={slot.label}
+                className={`rounded-xl border px-3 py-2 text-xs tabular-nums ${
+                  slot.count > 0
+                    ? 'border-clinical-normal-border bg-clinical-normal-bg/50 text-slate-800'
+                    : 'border-slate-200 bg-slate-50 text-slate-500'
+                }`}
+              >
+                <p className="font-semibold truncate">{slot.label}</p>
+                <p className="mt-0.5 font-mono">
+                  {slot.count > 0 ? `${slot.count} titik` : 'Belum ada'}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
 
         <p className="text-sm text-slate-600 leading-relaxed">
           Anda dapat mengimpor langsung file <strong>Excel (.xlsx) resmi dari situs WHO</strong>{' '}
