@@ -791,11 +791,12 @@ export class PreviewMemoryStore {
     if ((input.kategori === 'ibu_hamil' || input.kategori === 'ibu_nifas') && input.ibu_detail) {
       this.ibuDetails.set(id, {
         sasaran_id: id,
-        hpht: input.ibu_detail.hpht ?? null,
-        hpl: input.ibu_detail.hpl ?? null,
+        hpht: input.kategori === 'ibu_hamil' ? input.ibu_detail.hpht ?? null : null,
+        hpl: input.kategori === 'ibu_hamil' ? input.ibu_detail.hpl ?? null : null,
         gravida: input.ibu_detail.gravida ?? null,
         para: input.ibu_detail.para ?? null,
-        tgl_persalinan: input.ibu_detail.tgl_persalinan ?? null,
+        tgl_persalinan:
+          input.kategori === 'ibu_nifas' ? input.ibu_detail.tgl_persalinan ?? null : null,
         golongan_darah: input.ibu_detail.golongan_darah ?? null,
       });
     }
@@ -860,11 +861,12 @@ export class PreviewMemoryStore {
       if (input.ibu_detail) {
         this.ibuDetails.set(id, {
           sasaran_id: id,
-          hpht: input.ibu_detail.hpht ?? null,
-          hpl: input.ibu_detail.hpl ?? null,
+          hpht: input.kategori === 'ibu_hamil' ? input.ibu_detail.hpht ?? null : null,
+          hpl: input.kategori === 'ibu_hamil' ? input.ibu_detail.hpl ?? null : null,
           gravida: input.ibu_detail.gravida ?? null,
           para: input.ibu_detail.para ?? null,
-          tgl_persalinan: input.ibu_detail.tgl_persalinan ?? null,
+          tgl_persalinan:
+            input.kategori === 'ibu_nifas' ? input.ibu_detail.tgl_persalinan ?? null : null,
           golongan_darah: input.ibu_detail.golongan_darah ?? null,
         });
       }

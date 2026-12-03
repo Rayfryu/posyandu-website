@@ -92,11 +92,14 @@ export function SasaranFormModal({
             editing.kategori === 'ibu_hamil' || editing.kategori === 'ibu_nifas'
               ? editing.ibu_detail
                 ? {
-                    hpht: editing.ibu_detail.hpht || '',
-                    hpl: editing.ibu_detail.hpl || '',
+                    hpht: editing.kategori === 'ibu_hamil' ? editing.ibu_detail.hpht || '' : '',
+                    hpl: editing.kategori === 'ibu_hamil' ? editing.ibu_detail.hpl || '' : '',
                     gravida: editing.ibu_detail.gravida,
                     para: editing.ibu_detail.para,
-                    tgl_persalinan: editing.ibu_detail.tgl_persalinan || '',
+                    tgl_persalinan:
+                      editing.kategori === 'ibu_nifas'
+                        ? editing.ibu_detail.tgl_persalinan || ''
+                        : '',
                     golongan_darah:
                       (editing.ibu_detail.golongan_darah as '' | 'A' | 'B' | 'AB' | 'O') || '',
                   }
@@ -130,8 +133,13 @@ export function SasaranFormModal({
       form.setValue('buat_akun_ortu', false, { shouldValidate: false });
       if (!form.getValues('ibu_detail')) {
         form.setValue('ibu_detail', { ...EMPTY_IBU_DETAIL }, { shouldValidate: false });
+      } else if (kategori === 'ibu_nifas') {
+        form.setValue('ibu_detail.hpht', '', { shouldValidate: false });
+        form.setValue('ibu_detail.hpl', '', { shouldValidate: false });
+      } else {
+        form.setValue('ibu_detail.tgl_persalinan', '', { shouldValidate: false });
       }
-      form.clearErrors(['balita_detail', 'jenis_kelamin', 'no_hp']);
+      form.clearErrors(['balita_detail', 'jenis_kelamin', 'no_hp', 'ibu_detail']);
     } else if (kategori === 'lansia') {
       form.setValue('balita_detail', null, { shouldValidate: false });
       form.setValue('ibu_detail', null, { shouldValidate: false });
@@ -153,6 +161,17 @@ export function SasaranFormModal({
 
   const onSubmit = async (values: SasaranInput) => {
     setServerError(null);
+    const normalizedIbuDetail =
+      (values.kategori === 'ibu_hamil' || values.kategori === 'ibu_nifas') && values.ibu_detail
+        ? {
+            ...values.ibu_detail,
+            hpht: values.kategori === 'ibu_hamil' ? values.ibu_detail.hpht : null,
+            hpl: values.kategori === 'ibu_hamil' ? values.ibu_detail.hpl : null,
+            tgl_persalinan:
+              values.kategori === 'ibu_nifas' ? values.ibu_detail.tgl_persalinan : null,
+          }
+        : null;
+
     const payload: SasaranInput = {
       ...values,
       jenis_kelamin:
@@ -160,10 +179,7 @@ export function SasaranFormModal({
           ? 'P'
           : values.jenis_kelamin,
       balita_detail: values.kategori === 'balita' ? values.balita_detail : null,
-      ibu_detail:
-        values.kategori === 'ibu_hamil' || values.kategori === 'ibu_nifas'
-          ? values.ibu_detail
-          : null,
+      ibu_detail: normalizedIbuDetail,
       buat_akun_ortu: values.kategori === 'balita' ? values.buat_akun_ortu : false,
     };
 
@@ -504,53 +520,90 @@ export function SasaranFormModal({
           {(kategori === 'ibu_hamil' || kategori === 'ibu_nifas') && (
             <div className="pt-4 border-t border-slate-200 space-y-4">
               <h3 className="font-display font-semibold text-base text-slate-900">
-                Data Kehamilan / Nifas
+                {kategori === 'ibu_nifas'
+                  ? 'Data Ibu Nifas & Persalinan'
+                  : 'Data Kehamilan (Ibu Hamil)'}
               </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <FormField
-                  label="HPHT"
-                  htmlFor="ibu-hpht"
-                  error={form.formState.errors.ibu_detail?.hpht?.message}
-                >
-                  <Input
-                    id="ibu-hpht"
-                    type="date"
-                    {...form.register('ibu_detail.hpht')}
-                    hasError={Boolean(form.formState.errors.ibu_detail?.hpht)}
-                  />
-                </FormField>
-                <FormField
-                  label="HPL (Perkiraan Lahir)"
-                  htmlFor="ibu-hpl"
-                  error={form.formState.errors.ibu_detail?.hpl?.message}
-                >
-                  <Input
-                    id="ibu-hpl"
-                    type="date"
-                    {...form.register('ibu_detail.hpl')}
-                    hasError={Boolean(form.formState.errors.ibu_detail?.hpl)}
-                  />
-                </FormField>
-                <FormField
-                  label="Golongan Darah"
-                  htmlFor="ibu-goldar"
-                  error={form.formState.errors.ibu_detail?.golongan_darah?.message}
-                >
-                  <select
-                    id="ibu-goldar"
-                    {...form.register('ibu_detail.golongan_darah')}
-                    className="w-full min-h-[48px] rounded-xl border border-slate-200 bg-white px-4 text-base text-slate-900"
-                  >
-                    <option value="">Belum diketahui</option>
-                    <option value="A">A</option>
-                    <option value="B">B</option>
-                    <option value="AB">AB</option>
-                    <option value="O">O</option>
-                  </select>
-                </FormField>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {kategori === 'ibu_hamil' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <FormField
+                    label="HPHT"
+                    htmlFor="ibu-hpht"
+                    error={form.formState.errors.ibu_detail?.hpht?.message}
+                  >
+                    <Input
+                      id="ibu-hpht"
+                      type="date"
+                      {...form.register('ibu_detail.hpht')}
+                      hasError={Boolean(form.formState.errors.ibu_detail?.hpht)}
+                    />
+                  </FormField>
+                  <FormField
+                    label="HPL (Perkiraan Lahir)"
+                    htmlFor="ibu-hpl"
+                    error={form.formState.errors.ibu_detail?.hpl?.message}
+                  >
+                    <Input
+                      id="ibu-hpl"
+                      type="date"
+                      {...form.register('ibu_detail.hpl')}
+                      hasError={Boolean(form.formState.errors.ibu_detail?.hpl)}
+                    />
+                  </FormField>
+                  <FormField
+                    label="Golongan Darah"
+                    htmlFor="ibu-goldar"
+                    error={form.formState.errors.ibu_detail?.golongan_darah?.message}
+                  >
+                    <select
+                      id="ibu-goldar"
+                      {...form.register('ibu_detail.golongan_darah')}
+                      className="w-full min-h-[48px] rounded-xl border border-slate-200 bg-white px-4 text-base text-slate-900"
+                    >
+                      <option value="">Belum diketahui</option>
+                      <option value="A">A</option>
+                      <option value="B">B</option>
+                      <option value="AB">AB</option>
+                      <option value="O">O</option>
+                    </select>
+                  </FormField>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <FormField
+                    label="Tanggal Persalinan"
+                    htmlFor="ibu-salin"
+                    error={form.formState.errors.ibu_detail?.tgl_persalinan?.message}
+                  >
+                    <Input
+                      id="ibu-salin"
+                      type="date"
+                      {...form.register('ibu_detail.tgl_persalinan')}
+                      hasError={Boolean(form.formState.errors.ibu_detail?.tgl_persalinan)}
+                    />
+                  </FormField>
+                  <FormField
+                    label="Golongan Darah"
+                    htmlFor="ibu-goldar"
+                    error={form.formState.errors.ibu_detail?.golongan_darah?.message}
+                  >
+                    <select
+                      id="ibu-goldar"
+                      {...form.register('ibu_detail.golongan_darah')}
+                      className="w-full min-h-[48px] rounded-xl border border-slate-200 bg-white px-4 text-base text-slate-900"
+                    >
+                      <option value="">Belum diketahui</option>
+                      <option value="A">A</option>
+                      <option value="B">B</option>
+                      <option value="AB">AB</option>
+                      <option value="O">O</option>
+                    </select>
+                  </FormField>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <FormField
                   label="Gravida (G)"
                   htmlFor="ibu-g"
@@ -577,20 +630,6 @@ export function SasaranFormModal({
                     hasError={Boolean(form.formState.errors.ibu_detail?.para)}
                   />
                 </FormField>
-                {kategori === 'ibu_nifas' && (
-                  <FormField
-                    label="Tanggal Persalinan"
-                    htmlFor="ibu-salin"
-                    error={form.formState.errors.ibu_detail?.tgl_persalinan?.message}
-                  >
-                    <Input
-                      id="ibu-salin"
-                      type="date"
-                      {...form.register('ibu_detail.tgl_persalinan')}
-                      hasError={Boolean(form.formState.errors.ibu_detail?.tgl_persalinan)}
-                    />
-                  </FormField>
-                )}
               </div>
             </div>
           )}

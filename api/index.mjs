@@ -1464,11 +1464,11 @@ Ibu hamil membutuhkan tambahan energi, protein, dan zat besi untuk pertumbuhan j
     if ((input.kategori === "ibu_hamil" || input.kategori === "ibu_nifas") && input.ibu_detail) {
       this.ibuDetails.set(id, {
         sasaran_id: id,
-        hpht: input.ibu_detail.hpht ?? null,
-        hpl: input.ibu_detail.hpl ?? null,
+        hpht: input.kategori === "ibu_hamil" ? input.ibu_detail.hpht ?? null : null,
+        hpl: input.kategori === "ibu_hamil" ? input.ibu_detail.hpl ?? null : null,
         gravida: input.ibu_detail.gravida ?? null,
         para: input.ibu_detail.para ?? null,
-        tgl_persalinan: input.ibu_detail.tgl_persalinan ?? null,
+        tgl_persalinan: input.kategori === "ibu_nifas" ? input.ibu_detail.tgl_persalinan ?? null : null,
         golongan_darah: input.ibu_detail.golongan_darah ?? null
       });
     }
@@ -1526,11 +1526,11 @@ Ibu hamil membutuhkan tambahan energi, protein, dan zat besi untuk pertumbuhan j
       if (input.ibu_detail) {
         this.ibuDetails.set(id, {
           sasaran_id: id,
-          hpht: input.ibu_detail.hpht ?? null,
-          hpl: input.ibu_detail.hpl ?? null,
+          hpht: input.kategori === "ibu_hamil" ? input.ibu_detail.hpht ?? null : null,
+          hpl: input.kategori === "ibu_hamil" ? input.ibu_detail.hpl ?? null : null,
           gravida: input.ibu_detail.gravida ?? null,
           para: input.ibu_detail.para ?? null,
-          tgl_persalinan: input.ibu_detail.tgl_persalinan ?? null,
+          tgl_persalinan: input.kategori === "ibu_nifas" ? input.ibu_detail.tgl_persalinan ?? null : null,
           golongan_darah: input.ibu_detail.golongan_darah ?? null
         });
       }
@@ -3064,6 +3064,27 @@ var sasaranInputSchema = z4.object({
       });
     }
   }
+}).transform((val) => {
+  if (val.kategori === "ibu_nifas" && val.ibu_detail) {
+    return {
+      ...val,
+      ibu_detail: {
+        ...val.ibu_detail,
+        hpht: null,
+        hpl: null
+      }
+    };
+  }
+  if (val.kategori === "ibu_hamil" && val.ibu_detail) {
+    return {
+      ...val,
+      ibu_detail: {
+        ...val.ibu_detail,
+        tgl_persalinan: null
+      }
+    };
+  }
+  return val;
 });
 var createParentAccountSchema = z4.object({
   sasaran_id: z4.string().trim().min(1, "Sasaran balita wajib dipilih"),

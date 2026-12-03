@@ -138,6 +138,28 @@ export const sasaranInputSchema = z
         });
       }
     }
+  })
+  .transform((val) => {
+    if (val.kategori === 'ibu_nifas' && val.ibu_detail) {
+      return {
+        ...val,
+        ibu_detail: {
+          ...val.ibu_detail,
+          hpht: null,
+          hpl: null,
+        },
+      };
+    }
+    if (val.kategori === 'ibu_hamil' && val.ibu_detail) {
+      return {
+        ...val,
+        ibu_detail: {
+          ...val.ibu_detail,
+          tgl_persalinan: null,
+        },
+      };
+    }
+    return val;
   });
 
 export const createParentAccountSchema = z.object({

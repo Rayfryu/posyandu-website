@@ -110,4 +110,57 @@ describe('Validator Data Sasaran & Akun Orang Tua', () => {
       }).success
     ).toBe(true);
   });
+
+  it('menghapus HPL dan HPHT secara otomatis saat kategori ibu_nifas serta menghapus tgl_persalinan untuk ibu_hamil', () => {
+    const nifas = sasaranInputSchema.safeParse({
+      kategori: 'ibu_nifas',
+      nik: '3201010101960008',
+      nama: 'Ibu Rahma',
+      jenis_kelamin: 'P',
+      tgl_lahir: '1996-08-12',
+      alamat: 'Jl. Anggrek No. 4',
+      rt: '01',
+      rw: '02',
+      ibu_detail: {
+        hpht: '2025-11-01',
+        hpl: '2026-08-08',
+        gravida: 2,
+        para: 2,
+        tgl_persalinan: '2026-08-05',
+        golongan_darah: 'O',
+      },
+    });
+    expect(nifas.success).toBe(true);
+    if (nifas.success) {
+      expect(nifas.data.ibu_detail?.hpht).toBeNull();
+      expect(nifas.data.ibu_detail?.hpl).toBeNull();
+      expect(nifas.data.ibu_detail?.tgl_persalinan).toBe('2026-08-05');
+      expect(nifas.data.ibu_detail?.golongan_darah).toBe('O');
+    }
+
+    const hamil = sasaranInputSchema.safeParse({
+      kategori: 'ibu_hamil',
+      nik: '3201010101970009',
+      nama: 'Ibu Maya',
+      jenis_kelamin: 'P',
+      tgl_lahir: '1997-02-20',
+      alamat: 'Jl. Flamboyan No. 9',
+      rt: '02',
+      rw: '03',
+      ibu_detail: {
+        hpht: '2026-01-10',
+        hpl: '2026-10-17',
+        gravida: 1,
+        para: 0,
+        tgl_persalinan: '2026-10-15',
+        golongan_darah: 'A',
+      },
+    });
+    expect(hamil.success).toBe(true);
+    if (hamil.success) {
+      expect(hamil.data.ibu_detail?.hpht).toBe('2026-01-10');
+      expect(hamil.data.ibu_detail?.hpl).toBe('2026-10-17');
+      expect(hamil.data.ibu_detail?.tgl_persalinan).toBeNull();
+    }
+  });
 });
