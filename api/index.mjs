@@ -3258,12 +3258,15 @@ async function fetchAllWhoLmsRows(admin, jenisKelamin) {
   const allRows = [];
   let offset = 0;
   while (true) {
-    let query = admin.from("who_lms").select("indikator, jenis_kelamin, acuan, nilai_acuan, L, M, S").order("indikator", { ascending: true }).order("jenis_kelamin", { ascending: true }).order("acuan", { ascending: true }).order("nilai_acuan", { ascending: true }).range(offset, offset + pageSize - 1);
+    let query = admin.from("who_lms").select("id, indikator, jenis_kelamin, acuan, nilai_acuan, L, M, S").order("id", { ascending: true }).range(offset, offset + pageSize - 1);
     if (jenisKelamin) {
       query = query.eq("jenis_kelamin", jenisKelamin);
     }
     const { data, error } = await query;
-    if (error || !data || data.length === 0) break;
+    if (error) {
+      throw new Error(`Gagal membaca tabel who_lms: ${error.message}`);
+    }
+    if (!data || data.length === 0) break;
     for (const r of data) {
       allRows.push({
         indikator: r.indikator,
@@ -3279,6 +3282,119 @@ async function fetchAllWhoLmsRows(admin, jenisKelamin) {
     offset += pageSize;
   }
   return allRows;
+}
+var OFFICIAL_WHO_LMS_SOURCES = [
+  {
+    indikator: "bbu",
+    jenis_kelamin: "L",
+    acuan: "umur_bulan",
+    url: "https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/weight-for-age/wfa_boys_0-to-5-years_zscores.xlsx"
+  },
+  {
+    indikator: "bbu",
+    jenis_kelamin: "P",
+    acuan: "umur_bulan",
+    url: "https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/weight-for-age/wfa_girls_0-to-5-years_zscores.xlsx"
+  },
+  {
+    indikator: "tbu",
+    jenis_kelamin: "L",
+    acuan: "umur_bulan",
+    url: "https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/length-height-for-age/lhfa_boys_0-to-2-years_zscores.xlsx"
+  },
+  {
+    indikator: "tbu",
+    jenis_kelamin: "L",
+    acuan: "umur_bulan",
+    url: "https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/length-height-for-age/lhfa_boys_2-to-5-years_zscores.xlsx"
+  },
+  {
+    indikator: "tbu",
+    jenis_kelamin: "P",
+    acuan: "umur_bulan",
+    url: "https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/length-height-for-age/lhfa_girls_0-to-2-years_zscores.xlsx"
+  },
+  {
+    indikator: "tbu",
+    jenis_kelamin: "P",
+    acuan: "umur_bulan",
+    url: "https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/length-height-for-age/lhfa_girls_2-to-5-years_zscores.xlsx"
+  },
+  {
+    indikator: "bbtb",
+    jenis_kelamin: "L",
+    acuan: "tinggi_cm",
+    url: "https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/weight-for-length-height/wfl_boys_0-to-2-years_zscores.xlsx"
+  },
+  {
+    indikator: "bbtb",
+    jenis_kelamin: "L",
+    acuan: "tinggi_cm",
+    url: "https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/weight-for-length-height/wfh_boys_2-to-5-years_zscores.xlsx"
+  },
+  {
+    indikator: "bbtb",
+    jenis_kelamin: "P",
+    acuan: "tinggi_cm",
+    url: "https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/weight-for-length-height/wfl_girls_0-to-2-years_zscores.xlsx"
+  },
+  {
+    indikator: "bbtb",
+    jenis_kelamin: "P",
+    acuan: "tinggi_cm",
+    url: "https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/weight-for-length-height/wfh_girls_2-to-5-years_zscores.xlsx"
+  }
+];
+async function fetchOfficialWhoLmsFromWhoInt() {
+  const dedup = /* @__PURE__ */ new Map();
+  await Promise.all(
+    OFFICIAL_WHO_LMS_SOURCES.map(async (src) => {
+      const response = await fetch(src.url);
+      if (!response.ok) {
+        throw new Error(`WHO server merespons ${response.status} untuk ${src.url.split("/").pop()}`);
+      }
+      const buffer = await response.arrayBuffer();
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(buffer);
+      const sheet = workbook.worksheets[0];
+      if (!sheet) return;
+      const headerRow = sheet.getRow(1);
+      const colCount = Math.max(headerRow.cellCount, sheet.columnCount || 0);
+      let iX = -1;
+      let iL = -1;
+      let iM = -1;
+      let iS = -1;
+      for (let c = 1; c <= colCount; c++) {
+        const name = String(headerRow.getCell(c).value ?? "").trim().toLowerCase();
+        if (name === "month" || name === "length" || name === "height") iX = c;
+        else if (name === "l") iL = c;
+        else if (name === "m") iM = c;
+        else if (name === "s") iS = c;
+      }
+      if (iX === -1 || iL === -1 || iM === -1 || iS === -1) return;
+      for (let r = 2; r <= sheet.rowCount; r++) {
+        const row = sheet.getRow(r);
+        const x = Number(row.getCell(iX).value);
+        const L = Number(row.getCell(iL).value);
+        const M = Number(row.getCell(iM).value);
+        const S = Number(row.getCell(iS).value);
+        if (![x, L, M, S].every(Number.isFinite) || M <= 0 || S <= 0) continue;
+        if (src.acuan === "umur_bulan" && (x < 0 || x > 60)) continue;
+        const roundedAcuan = Math.round(x * 100) / 100;
+        const key = `${src.indikator}|${src.jenis_kelamin}|${src.acuan}|${roundedAcuan.toFixed(2)}`;
+        dedup.set(key, {
+          indikator: src.indikator,
+          jenis_kelamin: src.jenis_kelamin,
+          acuan: src.acuan,
+          nilai_acuan: roundedAcuan,
+          L,
+          M,
+          S
+        });
+      }
+    })
+  );
+  return Array.from(dedup.values());
 }
 function computeBalitaZScoresFromLms(lmsGender, umurBulan, bbKg, tbCm, caraUkur) {
   let z_bbu = null;
@@ -5218,6 +5334,100 @@ function createApiApp() {
       }
     }
   );
+  async function upsertWhoLmsAndRecalculateSupabase(admin, userId, rows) {
+    const dedupMap = /* @__PURE__ */ new Map();
+    for (const r of rows) {
+      const roundedAcuan = Math.round(r.nilai_acuan * 100) / 100;
+      const key = `${r.indikator}|${r.jenis_kelamin}|${r.acuan}|${roundedAcuan.toFixed(2)}`;
+      dedupMap.set(key, { ...r, nilai_acuan: roundedAcuan });
+    }
+    const uniqueRows = Array.from(dedupMap.values());
+    const chunkSize = 500;
+    for (let i = 0; i < uniqueRows.length; i += chunkSize) {
+      const chunk = uniqueRows.slice(i, i + chunkSize).map((r) => ({
+        indikator: r.indikator,
+        jenis_kelamin: r.jenis_kelamin,
+        acuan: r.acuan,
+        nilai_acuan: r.nilai_acuan,
+        L: r.L,
+        M: r.M,
+        S: r.S,
+        created_by: userId
+      }));
+      const { error } = await admin.from("who_lms").upsert(chunk, { onConflict: "indikator,jenis_kelamin,acuan,nilai_acuan" });
+      if (error) {
+        throw new Error(`Gagal menyimpan baris WHO LMS: ${error.message}`);
+      }
+    }
+    let recalculatedCount = 0;
+    const allLms = await fetchAllWhoLmsRows(admin);
+    const { data: visitRows } = await admin.from("kunjungan").select(
+      `
+        id,
+        sasaran!inner ( kategori, jenis_kelamin, tgl_lahir ),
+        sesi_posyandu!inner ( tanggal ),
+        pengukuran!inner ( bb_kg, tb_cm, cara_ukur ),
+        hasil_gizi ( id, umur_bulan, z_bbu, z_tbu, z_bbtb, status_bbu, status_tbu, status_bbtb, kenaikan_bb_gram, status_nt, flag_2t, flag_bgm )
+      `
+    ).eq("sasaran.kategori", "balita");
+    if (visitRows && visitRows.length > 0 && allLms.length > 0) {
+      const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+      const hgUpserts = [];
+      for (const vr of visitRows) {
+        const sasObj = Array.isArray(vr.sasaran) ? vr.sasaran[0] : vr.sasaran;
+        const sesiObj = Array.isArray(vr.sesi_posyandu) ? vr.sesi_posyandu[0] : vr.sesi_posyandu;
+        const pengObj = Array.isArray(vr.pengukuran) ? vr.pengukuran[0] : vr.pengukuran;
+        const hgObj = Array.isArray(vr.hasil_gizi) ? vr.hasil_gizi[0] : vr.hasil_gizi;
+        if (!sasObj || !sesiObj?.tanggal || !pengObj) continue;
+        const lmsGender = allLms.filter((r) => r.jenis_kelamin === sasObj.jenis_kelamin);
+        if (lmsGender.length === 0) continue;
+        const { bulanPenuh } = hitungUmurBulan(sasObj.tgl_lahir, sesiObj.tanggal);
+        const bbKg = pengObj.bb_kg !== null ? Number(pengObj.bb_kg) : null;
+        const tbCm = pengObj.tb_cm !== null ? Number(pengObj.tb_cm) : null;
+        const computed = computeBalitaZScoresFromLms(
+          lmsGender,
+          bulanPenuh,
+          bbKg,
+          tbCm,
+          pengObj.cara_ukur ?? null
+        );
+        const nextZ_bbu = computed.z_bbu ?? (hgObj?.z_bbu !== null && hgObj?.z_bbu !== void 0 ? Number(hgObj.z_bbu) : null);
+        const nextZ_tbu = computed.z_tbu ?? (hgObj?.z_tbu !== null && hgObj?.z_tbu !== void 0 ? Number(hgObj.z_tbu) : null);
+        const nextZ_bbtb = computed.z_bbtb ?? (hgObj?.z_bbtb !== null && hgObj?.z_bbtb !== void 0 ? Number(hgObj.z_bbtb) : null);
+        hgUpserts.push({
+          kunjungan_id: vr.id,
+          umur_bulan: hgObj?.umur_bulan ?? bulanPenuh,
+          z_bbu: nextZ_bbu,
+          z_tbu: nextZ_tbu,
+          z_bbtb: nextZ_bbtb,
+          status_bbu: computed.status_bbu ?? hgObj?.status_bbu ?? null,
+          status_tbu: computed.status_tbu ?? hgObj?.status_tbu ?? null,
+          status_bbtb: computed.status_bbtb ?? hgObj?.status_bbtb ?? null,
+          kenaikan_bb_gram: hgObj?.kenaikan_bb_gram ?? null,
+          status_nt: hgObj?.status_nt ?? null,
+          flag_2t: Boolean(hgObj?.flag_2t),
+          flag_bgm: nextZ_bbu !== null ? isBGM(nextZ_bbu) : Boolean(hgObj?.flag_bgm),
+          dihitung_at: nowIso,
+          created_by: userId
+        });
+      }
+      for (let i = 0; i < hgUpserts.length; i += 200) {
+        const batch = hgUpserts.slice(i, i + 200);
+        const { error: hgUpsertErr } = await admin.from("hasil_gizi").upsert(batch, { onConflict: "kunjungan_id" });
+        if (!hgUpsertErr) {
+          recalculatedCount += batch.length;
+        }
+      }
+    }
+    await admin.from("audit_log").insert({
+      user_id: userId,
+      aksi: "IMPORT_WHO_LMS",
+      tabel: "who_lms",
+      record_id: null,
+      created_by: userId
+    });
+    return { importedCount: uniqueRows.length, recalculatedCount };
+  }
   app2.post(
     "/api/referensi/who-lms/import",
     requireAuth(["admin"]),
@@ -5238,101 +5448,39 @@ function createApiApp() {
       }
       try {
         const admin = createSupabaseAdminClient();
-        const dedupMap = /* @__PURE__ */ new Map();
-        for (const r of parsed.data.rows) {
-          const roundedAcuan = Math.round(r.nilai_acuan * 100) / 100;
-          const key = `${r.indikator}|${r.jenis_kelamin}|${r.acuan}|${roundedAcuan.toFixed(2)}`;
-          dedupMap.set(key, { ...r, nilai_acuan: roundedAcuan });
-        }
-        const uniqueRows = Array.from(dedupMap.values());
-        const chunkSize = 500;
-        for (let i = 0; i < uniqueRows.length; i += chunkSize) {
-          const chunk = uniqueRows.slice(i, i + chunkSize).map((r) => ({
-            indikator: r.indikator,
-            jenis_kelamin: r.jenis_kelamin,
-            acuan: r.acuan,
-            nilai_acuan: r.nilai_acuan,
-            L: r.L,
-            M: r.M,
-            S: r.S,
-            created_by: user.id
-          }));
-          const { error } = await admin.from("who_lms").upsert(chunk, { onConflict: "indikator,jenis_kelamin,acuan,nilai_acuan" });
-          if (error) {
-            res.status(500).json({ error: "Gagal mengimpor sebagian baris WHO LMS." });
-            return;
-          }
-        }
-        let recalculatedCount = 0;
-        const allLms = await fetchAllWhoLmsRows(admin);
-        const { data: visitRows } = await admin.from("kunjungan").select(
-          `
-            id,
-            sasaran!inner ( kategori, jenis_kelamin, tgl_lahir ),
-            sesi_posyandu!inner ( tanggal ),
-            pengukuran!inner ( bb_kg, tb_cm, cara_ukur ),
-            hasil_gizi ( id, umur_bulan, z_bbu, z_tbu, z_bbtb, status_bbu, status_tbu, status_bbtb, kenaikan_bb_gram, status_nt, flag_2t, flag_bgm )
-          `
-        ).eq("sasaran.kategori", "balita");
-        if (visitRows && visitRows.length > 0 && allLms.length > 0) {
-          const nowIso = (/* @__PURE__ */ new Date()).toISOString();
-          const hgUpserts = [];
-          for (const vr of visitRows) {
-            const sasObj = Array.isArray(vr.sasaran) ? vr.sasaran[0] : vr.sasaran;
-            const sesiObj = Array.isArray(vr.sesi_posyandu) ? vr.sesi_posyandu[0] : vr.sesi_posyandu;
-            const pengObj = Array.isArray(vr.pengukuran) ? vr.pengukuran[0] : vr.pengukuran;
-            const hgObj = Array.isArray(vr.hasil_gizi) ? vr.hasil_gizi[0] : vr.hasil_gizi;
-            if (!sasObj || !sesiObj?.tanggal || !pengObj) continue;
-            const lmsGender = allLms.filter((r) => r.jenis_kelamin === sasObj.jenis_kelamin);
-            if (lmsGender.length === 0) continue;
-            const { bulanPenuh } = hitungUmurBulan(sasObj.tgl_lahir, sesiObj.tanggal);
-            const bbKg = pengObj.bb_kg !== null ? Number(pengObj.bb_kg) : null;
-            const tbCm = pengObj.tb_cm !== null ? Number(pengObj.tb_cm) : null;
-            const computed = computeBalitaZScoresFromLms(
-              lmsGender,
-              bulanPenuh,
-              bbKg,
-              tbCm,
-              pengObj.cara_ukur ?? null
-            );
-            const nextZ_bbu = computed.z_bbu ?? (hgObj?.z_bbu !== null && hgObj?.z_bbu !== void 0 ? Number(hgObj.z_bbu) : null);
-            const nextZ_tbu = computed.z_tbu ?? (hgObj?.z_tbu !== null && hgObj?.z_tbu !== void 0 ? Number(hgObj.z_tbu) : null);
-            const nextZ_bbtb = computed.z_bbtb ?? (hgObj?.z_bbtb !== null && hgObj?.z_bbtb !== void 0 ? Number(hgObj.z_bbtb) : null);
-            hgUpserts.push({
-              kunjungan_id: vr.id,
-              umur_bulan: hgObj?.umur_bulan ?? bulanPenuh,
-              z_bbu: nextZ_bbu,
-              z_tbu: nextZ_tbu,
-              z_bbtb: nextZ_bbtb,
-              status_bbu: computed.status_bbu ?? hgObj?.status_bbu ?? null,
-              status_tbu: computed.status_tbu ?? hgObj?.status_tbu ?? null,
-              status_bbtb: computed.status_bbtb ?? hgObj?.status_bbtb ?? null,
-              kenaikan_bb_gram: hgObj?.kenaikan_bb_gram ?? null,
-              status_nt: hgObj?.status_nt ?? null,
-              flag_2t: Boolean(hgObj?.flag_2t),
-              flag_bgm: nextZ_bbu !== null ? isBGM(nextZ_bbu) : Boolean(hgObj?.flag_bgm),
-              dihitung_at: nowIso,
-              created_by: user.id
-            });
-          }
-          for (let i = 0; i < hgUpserts.length; i += 200) {
-            const batch = hgUpserts.slice(i, i + 200);
-            const { error: hgUpsertErr } = await admin.from("hasil_gizi").upsert(batch, { onConflict: "kunjungan_id" });
-            if (!hgUpsertErr) {
-              recalculatedCount += batch.length;
-            }
-          }
-        }
-        await admin.from("audit_log").insert({
-          user_id: user.id,
-          aksi: "IMPORT_WHO_LMS",
-          tabel: "who_lms",
-          record_id: null,
-          created_by: user.id
+        const result = await upsertWhoLmsAndRecalculateSupabase(admin, user.id, parsed.data.rows);
+        res.json(result);
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : "Gagal mengimpor data WHO LMS."
         });
-        res.json({ importedCount: uniqueRows.length, recalculatedCount });
-      } catch {
-        res.status(500).json({ error: "Gagal mengimpor data WHO LMS." });
+      }
+    }
+  );
+  app2.post(
+    "/api/referensi/who-lms/sync-official",
+    requireAuth(["admin"]),
+    async (req, res) => {
+      const user = req.userProfile;
+      const env = getSupabaseEnv();
+      try {
+        const officialRows = await fetchOfficialWhoLmsFromWhoInt();
+        if (officialRows.length === 0) {
+          res.status(502).json({ error: "Tidak ada baris valid dari tabel resmi WHO." });
+          return;
+        }
+        if (!env.isConfigured) {
+          const result2 = previewStore.importWhoLms(user.id, officialRows);
+          res.json(result2);
+          return;
+        }
+        const admin = createSupabaseAdminClient();
+        const result = await upsertWhoLmsAndRecalculateSupabase(admin, user.id, officialRows);
+        res.json(result);
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : "Gagal mengunduh dan menyinkronkan standar WHO resmi."
+        });
       }
     }
   );

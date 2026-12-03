@@ -28,6 +28,9 @@ function normalizeHeaderName(raw: string): string {
 
 function cellToString(val: ExcelJS.CellValue): string {
   if (val === null || val === undefined) return '';
+  if (typeof val === 'object' && 'richText' in val && Array.isArray(val.richText)) {
+    return val.richText.map((part) => part.text ?? '').join('').trim();
+  }
   if (typeof val === 'object' && 'text' in val && typeof val.text === 'string') {
     return val.text.trim();
   }
@@ -199,9 +202,10 @@ export function parseWhoLmsGrid(
     return { rows: deduplicateParsedRows(rows), errors, needsContextSelection: false };
   }
 
-  // Mode 2: Format Excel/CSV langsung dari WHO (Month / Day / Length / Height, L, M, S)
+  // Mode 2: Format Excel/CSV langsung dari WHO (Month / Day / Week / Length / Height, L, M, S)
   const iMonth = idxOf('month', 'months', 'age_months', 'age_in_months', 'age_month', 'umur_bulan', 'bulan');
   const iDay = idxOf('day', 'days', 'age_days', 'age_day');
+  const iWeek = idxOf('week', 'weeks', 'age_weeks', 'age_week');
   const iLengthHeight = idxOf(
     'length',
     'height',
@@ -212,7 +216,12 @@ export function parseWhoLmsGrid(
     'panjang'
   );
 
-  if (iL === -1 || iM === -1 || iS === -1 || (iMonth === -1 && iDay === -1 && iLengthHeight === -1)) {
+  if (
+    iL === -1 ||
+    iM === -1 ||
+    iS === -1 ||
+    (iMonth === -1 && iDay === -1 && iWeek === -1 && iLengthHeight === -1)
+  ) {
     return {
       rows: [],
       errors: [
@@ -272,22 +281,25 @@ export function parseWhoLmsGrid(
     };
   }
 
-  // Tabel WHO harian (Day 0..1856): ambil titik terdekat untuk setiap bulan 0..60
+  // Tabel WHO mingguan (Week 0..13) atau harian (Day 0..1856): ambil titik terdekat untuk setiap bulan 0..60
+  const isWeekly = iDay === -1 && iWeek !== -1;
+  const ageColIdx = isWeekly ? iWeek : iDay;
   const dayPoints: Array<{ day: number; L: number; M: number; S: number }> = [];
   for (let i = headerRowIdx + 1; i < nonEmptyRows.length; i++) {
     const cols = nonEmptyRows[i];
-    const day = parseLocaleNumber(cols[iDay] ?? '');
+    const rawAge = parseLocaleNumber(cols[ageColIdx] ?? '');
     const L = parseLocaleNumber(cols[iL] ?? '');
     const M = parseLocaleNumber(cols[iM] ?? '');
     const S = parseLocaleNumber(cols[iS] ?? '');
-    if (![day, L, M, S].every((n) => Number.isFinite(n)) || M <= 0 || S <= 0) {
+    if (![rawAge, L, M, S].every((n) => Number.isFinite(n)) || M <= 0 || S <= 0) {
       continue;
     }
-    dayPoints.push({ day, L, M, S });
+    dayPoints.push({ day: isWeekly ? rawAge * 7 : rawAge, L, M, S });
   }
 
   const rows: ParsedLmsRow[] = [];
   if (dayPoints.length > 0) {
+    const maxAllowedDiff = isWeekly ? 4 : 2;
     for (let m = 0; m <= 60; m++) {
       const targetDay = m * 30.4375;
       let closest = dayPoints[0];
@@ -299,7 +311,7 @@ export function parseWhoLmsGrid(
           closest = p;
         }
       }
-      if (minDiff <= 2) {
+      if (minDiff <= maxAllowedDiff) {
         rows.push({
           indikator: ctx.indikator,
           jenis_kelamin: ctx.jenis_kelamin,
@@ -314,7 +326,7 @@ export function parseWhoLmsGrid(
   }
 
   if (rows.length === 0) {
-    errors.push('Tidak ditemukan baris data Day (0–1856 hari) yang valid.');
+    errors.push('Tidak ditemukan baris data Day/Week yang valid.');
   }
 
   return {

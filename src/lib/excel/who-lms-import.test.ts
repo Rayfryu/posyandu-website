@@ -82,4 +82,17 @@ describe('WHO LMS Excel/CSV Parser', () => {
     expect(res.rows[0].indikator).toBe('bbu');
     expect(res.rows[0].jenis_kelamin).toBe('L');
   });
+
+  it('mendukung tabel mingguan WHO (Week 0..13)', () => {
+    const grid = [
+      ['Week', 'L', 'M', 'S'],
+      ['0', '0.3487', '3.3464', '0.14602'],
+      ['4', '0.2297', '4.4709', '0.13395'],
+      ['9', '0.1970', '5.5675', '0.12385'],
+    ];
+
+    const res = parseWhoLmsGrid(grid, { indikator: 'bbu', jenis_kelamin: 'L' }, 'wfa_boys_0-to-13-weeks_zscores.xlsx');
+    expect(res.errors).toHaveLength(0);
+    expect(res.rows.map((r) => r.nilai_acuan)).toEqual([0, 1, 2]);
+  });
 });

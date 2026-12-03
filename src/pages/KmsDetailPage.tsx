@@ -226,7 +226,9 @@ export function KmsDetailPage() {
                     {latest
                       ? latest.bb_kg === null
                         ? 'Berat badan belum diisi'
-                        : 'Menunggu data acuan WHO'
+                        : data.lmsBands.bbu.length > 0
+                          ? `Usia ${latest.umur_bulan} bln di luar standar WHO (0–60 bln)`
+                          : 'Menunggu data acuan WHO'
                       : 'Belum diukur'}
                   </p>
                 )}
@@ -244,7 +246,9 @@ export function KmsDetailPage() {
                     {latest
                       ? latest.tb_cm === null
                         ? 'Tinggi badan belum diisi'
-                        : 'Menunggu data acuan WHO'
+                        : data.lmsBands.tbu.length > 0
+                          ? `Usia ${latest.umur_bulan} bln di luar standar WHO (0–60 bln)`
+                          : 'Menunggu data acuan WHO'
                       : 'Belum diukur'}
                   </p>
                 )}
@@ -262,7 +266,9 @@ export function KmsDetailPage() {
                     {latest
                       ? latest.bb_kg === null || latest.tb_cm === null
                         ? 'Berat & tinggi badan belum lengkap'
-                        : 'Menunggu data acuan WHO'
+                        : data.lmsBands.bbtb.length > 0
+                          ? `Tinggi ${latest.tb_cm} cm di luar rentang WHO (45–120 cm)`
+                          : 'Menunggu data acuan WHO'
                       : 'Belum diukur'}
                   </p>
                 )}

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Download, FileSpreadsheet, Save, Upload } from 'lucide-react';
+import { Download, FileSpreadsheet, RefreshCw, Save, Upload } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import {
   guessContextFromFilename,
@@ -17,6 +17,7 @@ export function ReferensiMedisSection() {
   const [loading, setLoading] = useState(true);
   const [savingKbm, setSavingKbm] = useState(false);
   const [importingLms, setImportingLms] = useState(false);
+  const [syncingOfficial, setSyncingOfficial] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -119,6 +120,34 @@ export function ReferensiMedisSection() {
     }
   };
 
+  const handleSyncOfficialWho = async () => {
+    setSyncingOfficial(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const res = await apiFetch<{ importedCount: number; recalculatedCount?: number }>(
+        '/api/referensi/who-lms/sync-official',
+        { method: 'POST' }
+      );
+      const recalcText =
+        res.recalculatedCount && res.recalculatedCount > 0
+          ? ` (${res.recalculatedCount} riwayat penimbangan balita otomatis dihitung ulang).`
+          : '.';
+      setSuccessMsg(
+        `Berhasil mengambil & menyimpan ${res.importedCount} titik standar WHO resmi (BB/U, TB/U, BB/TB Laki-laki & Perempuan 0–60 bulan)${recalcText}`
+      );
+      await loadStatus();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengambil data standar resmi WHO. Anda tetap dapat mengunggah file .xlsx/.csv secara manual.'
+      );
+    } finally {
+      setSyncingOfficial(false);
+    }
+  };
+
   const handleSaveKbm = async () => {
     setSavingKbm(true);
     setErrorMsg(null);
@@ -165,10 +194,20 @@ export function ReferensiMedisSection() {
               tabel <code className="font-mono text-xs">who_lms</code>.
             </p>
           </div>
-          <Button type="button" variant="outline" onClick={handleDownloadCsvGuide}>
-            <Download className="w-4 h-4" />
-            <span>Unduh Header CSV</span>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              loading={syncingOfficial}
+              onClick={handleSyncOfficialWho}
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>Ambil Otomatis dari WHO (Lengkap 0–60 Bln)</span>
+            </Button>
+            <Button type="button" variant="outline" onClick={handleDownloadCsvGuide}>
+              <Download className="w-4 h-4" />
+              <span>Unduh Header CSV</span>
+            </Button>
+          </div>
         </div>
 
         {status?.whoLmsBreakdown && (
