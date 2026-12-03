@@ -256,39 +256,56 @@ async function createOrLinkParentSupabase(
     if (existingProfile.role !== 'orang_tua') {
       throw new Error('PHONE_USED_BY_STAFF');
     }
-    await admin
-      .from('parent_links')
-      .upsert(
-        {
-          user_id: existingProfile.id,
-          sasaran_id: child.id,
-          created_by: staffUserId,
-        },
-        { onConflict: 'user_id,sasaran_id' }
-      );
 
-    await admin.from('audit_log').insert({
-      user_id: staffUserId,
-      aksi: 'LINK_PARENT_ACCOUNT',
-      tabel: 'parent_links',
-      record_id: child.id,
-      created_by: staffUserId,
+    const { data: existingLinks } = await admin
+      .from('parent_links')
+      .select('id, sasaran_id, sasaran(status_aktif)')
+      .eq('user_id', existingProfile.id);
+
+    const hasAnyActiveChild = (existingLinks ?? []).some((row) => {
+      const s = Array.isArray(row.sasaran) ? row.sasaran[0] : row.sasaran;
+      return Boolean((s as { status_aktif?: boolean } | null)?.status_aktif);
     });
 
-    return {
-      user_id: existingProfile.id,
-      nama: existingProfile.nama,
-      no_hp: normalizedPhone,
-      sasaran_id: child.id,
-      sasaran_nama: child.nama,
-      sudah_ada_sebelumnya: true,
-      pin_awal: null,
-    };
+    if (!hasAnyActiveChild) {
+      await admin.from('parent_links').delete().eq('user_id', existingProfile.id);
+      await admin.from('profiles').delete().eq('id', existingProfile.id);
+      await admin.auth.admin.deleteUser(existingProfile.id);
+    } else {
+      await admin
+        .from('parent_links')
+        .upsert(
+          {
+            user_id: existingProfile.id,
+            sasaran_id: child.id,
+            created_by: staffUserId,
+          },
+          { onConflict: 'user_id,sasaran_id' }
+        );
+
+      await admin.from('audit_log').insert({
+        user_id: staffUserId,
+        aksi: 'LINK_PARENT_ACCOUNT',
+        tabel: 'parent_links',
+        record_id: child.id,
+        created_by: staffUserId,
+      });
+
+      return {
+        user_id: existingProfile.id,
+        nama: existingProfile.nama,
+        no_hp: normalizedPhone,
+        sasaran_id: child.id,
+        sasaran_nama: child.nama,
+        sudah_ada_sebelumnya: true,
+        pin_awal: null,
+      };
+    }
   }
 
   // Buat akun baru di Supabase Auth lewat Service Role
   const pinAwal = crypto.randomInt(100000, 1000000).toString();
-  const { data: createdAuth, error: createAuthErr } = await admin.auth.admin.createUser({
+  let { data: createdAuth, error: createAuthErr } = await admin.auth.admin.createUser({
     email: syntheticEmail,
     password: pinAwal,
     email_confirm: true,
@@ -297,6 +314,45 @@ async function createOrLinkParentSupabase(
       role: 'orang_tua',
     },
   });
+
+  // Jika masih ada user yatim di auth.users tanpa baris profiles/anak aktif, bersihkan lalu buat ulang
+  if ((createAuthErr || !createdAuth.user) && createAuthErr?.message?.toLowerCase().includes('already')) {
+    let page = 1;
+    let orphanAuthId: string | null = null;
+    while (!orphanAuthId) {
+      const { data: listData } = await admin.auth.admin.listUsers({ page, perPage: 200 });
+      const batch = listData?.users ?? [];
+      const found = batch.find((u) => u.email?.toLowerCase() === syntheticEmail);
+      if (found) {
+        orphanAuthId = found.id;
+        break;
+      }
+      if (batch.length < 200) break;
+      page += 1;
+    }
+
+    if (orphanAuthId) {
+      const { count: linkCount } = await admin
+        .from('parent_links')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', orphanAuthId);
+      if ((linkCount ?? 0) === 0) {
+        await admin.from('profiles').delete().eq('id', orphanAuthId);
+        await admin.auth.admin.deleteUser(orphanAuthId);
+        const retryRes = await admin.auth.admin.createUser({
+          email: syntheticEmail,
+          password: pinAwal,
+          email_confirm: true,
+          user_metadata: {
+            nama: input.nama_orang_tua,
+            role: 'orang_tua',
+          },
+        });
+        createdAuth = retryRes.data;
+        createAuthErr = retryRes.error;
+      }
+    }
+  }
 
   if (createAuthErr || !createdAuth.user) {
     throw new Error('SUPABASE_CREATE_USER_FAILED');
@@ -341,6 +397,40 @@ async function createOrLinkParentSupabase(
     sudah_ada_sebelumnya: false,
     pin_awal: pinAwal,
   };
+}
+
+async function cleanupOrphanParentUsersSupabase(
+  admin: ReturnType<typeof createSupabaseAdminClient>,
+  staffUserId: string,
+  candidateUserIds: string[]
+): Promise<void> {
+  const uniqueIds = Array.from(new Set(candidateUserIds.filter(Boolean)));
+  for (const parentUserId of uniqueIds) {
+    const { data: prof } = await admin
+      .from('profiles')
+      .select('id, role')
+      .eq('id', parentUserId)
+      .maybeSingle();
+
+    if (!prof || prof.role !== 'orang_tua') continue;
+
+    const { count } = await admin
+      .from('parent_links')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', parentUserId);
+
+    if ((count ?? 0) === 0) {
+      await admin.from('profiles').delete().eq('id', parentUserId);
+      await admin.auth.admin.deleteUser(parentUserId);
+      await admin.from('audit_log').insert({
+        user_id: staffUserId,
+        aksi: 'DELETE_ORPHAN_PARENT_ACCOUNT',
+        tabel: 'profiles',
+        record_id: parentUserId,
+        created_by: staffUserId,
+      });
+    }
+  }
 }
 
 export function createApiApp(): express.Express {
@@ -1318,6 +1408,11 @@ export function createApiApp(): express.Express {
         const admin = createSupabaseAdminClient();
 
         if (!parsed.data.status_aktif) {
+          const { data: linkedParents } = await admin
+            .from('parent_links')
+            .select('user_id')
+            .eq('sasaran_id', sasaranId);
+
           const { data: deleted, error: delErr } = await admin
             .from('sasaran')
             .delete()
@@ -1334,6 +1429,12 @@ export function createApiApp(): express.Express {
             res.status(404).json({ error: 'Data sasaran tidak ditemukan.' });
             return;
           }
+
+          await cleanupOrphanParentUsersSupabase(
+            admin,
+            user.id,
+            (linkedParents ?? []).map((r) => r.user_id)
+          );
 
           await admin.from('audit_log').insert({
             user_id: user.id,
@@ -1394,6 +1495,11 @@ export function createApiApp(): express.Express {
 
       try {
         const admin = createSupabaseAdminClient();
+        const { data: linkedParents } = await admin
+          .from('parent_links')
+          .select('user_id')
+          .eq('sasaran_id', sasaranId);
+
         const { data: deleted, error: delErr } = await admin
           .from('sasaran')
           .delete()
@@ -1410,6 +1516,12 @@ export function createApiApp(): express.Express {
           res.status(404).json({ error: 'Data sasaran tidak ditemukan.' });
           return;
         }
+
+        await cleanupOrphanParentUsersSupabase(
+          admin,
+          user.id,
+          (linkedParents ?? []).map((r) => r.user_id)
+        );
 
         await admin.from('audit_log').insert({
           user_id: user.id,

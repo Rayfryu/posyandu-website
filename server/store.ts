@@ -883,10 +883,27 @@ export class PreviewMemoryStore {
     }
     const snapshot = this.hydrateSasaran(existing);
 
+    const linkedParentIds = Array.from(
+      new Set(
+        this.parentLinks.filter((l) => l.sasaran_id === id).map((l) => l.user_id)
+      )
+    );
+
     this.sasaran.delete(id);
     this.balitaDetails.delete(id);
     this.ibuDetails.delete(id);
     this.parentLinks = this.parentLinks.filter((l) => l.sasaran_id !== id);
+
+    for (const parentUserId of linkedParentIds) {
+      const parentUser = this.users.get(parentUserId);
+      if (parentUser && parentUser.role === 'orang_tua') {
+        const stillHasLinks = this.parentLinks.some((l) => l.user_id === parentUserId);
+        if (!stillHasLinks) {
+          this.users.delete(parentUserId);
+          this.addAuditLog(userId, 'DELETE_ORPHAN_PARENT_ACCOUNT', 'profiles', parentUserId);
+        }
+      }
+    }
 
     for (const [kId, k] of this.kunjungan.entries()) {
       if (k.sasaran_id === id) {
@@ -1020,22 +1037,33 @@ export class PreviewMemoryStore {
     }
 
     if (existingParent) {
-      const alreadyLinked = this.parentLinks.some(
-        (pl) => pl.user_id === existingParent!.id && pl.sasaran_id === child.id
+      const hasAnyActiveChild = this.parentLinks.some(
+        (pl) =>
+          pl.user_id === existingParent!.id && Boolean(this.sasaran.get(pl.sasaran_id)?.status_aktif)
       );
-      if (!alreadyLinked) {
-        this.parentLinks.push({ user_id: existingParent.id, sasaran_id: child.id });
+
+      if (!hasAnyActiveChild) {
+        this.parentLinks = this.parentLinks.filter((pl) => pl.user_id !== existingParent!.id);
+        this.users.delete(existingParent.id);
+        existingParent = undefined;
+      } else {
+        const alreadyLinked = this.parentLinks.some(
+          (pl) => pl.user_id === existingParent!.id && pl.sasaran_id === child.id
+        );
+        if (!alreadyLinked) {
+          this.parentLinks.push({ user_id: existingParent.id, sasaran_id: child.id });
+        }
+        this.addAuditLog(staffUserId, 'LINK_PARENT_ACCOUNT', 'parent_links', child.id);
+        return {
+          user_id: existingParent.id,
+          nama: existingParent.nama,
+          no_hp: normalizedPhone,
+          sasaran_id: child.id,
+          sasaran_nama: child.nama,
+          sudah_ada_sebelumnya: true,
+          pin_awal: null,
+        };
       }
-      this.addAuditLog(staffUserId, 'LINK_PARENT_ACCOUNT', 'parent_links', child.id);
-      return {
-        user_id: existingParent.id,
-        nama: existingParent.nama,
-        no_hp: normalizedPhone,
-        sasaran_id: child.id,
-        sasaran_nama: child.nama,
-        sudah_ada_sebelumnya: true,
-        pin_awal: null,
-      };
     }
 
     // Buat akun baru dengan PIN acak 6 digit

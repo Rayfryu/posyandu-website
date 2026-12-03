@@ -1547,10 +1547,25 @@ Ibu hamil membutuhkan tambahan energi, protein, dan zat besi untuk pertumbuhan j
       throw new Error("NOT_FOUND");
     }
     const snapshot = this.hydrateSasaran(existing);
+    const linkedParentIds = Array.from(
+      new Set(
+        this.parentLinks.filter((l) => l.sasaran_id === id).map((l) => l.user_id)
+      )
+    );
     this.sasaran.delete(id);
     this.balitaDetails.delete(id);
     this.ibuDetails.delete(id);
     this.parentLinks = this.parentLinks.filter((l) => l.sasaran_id !== id);
+    for (const parentUserId of linkedParentIds) {
+      const parentUser = this.users.get(parentUserId);
+      if (parentUser && parentUser.role === "orang_tua") {
+        const stillHasLinks = this.parentLinks.some((l) => l.user_id === parentUserId);
+        if (!stillHasLinks) {
+          this.users.delete(parentUserId);
+          this.addAuditLog(userId, "DELETE_ORPHAN_PARENT_ACCOUNT", "profiles", parentUserId);
+        }
+      }
+    }
     for (const [kId, k] of this.kunjungan.entries()) {
       if (k.sasaran_id === id) {
         this.kunjungan.delete(kId);
@@ -1656,22 +1671,31 @@ Ibu hamil membutuhkan tambahan energi, protein, dan zat besi untuk pertumbuhan j
       }
     }
     if (existingParent) {
-      const alreadyLinked = this.parentLinks.some(
-        (pl) => pl.user_id === existingParent.id && pl.sasaran_id === child.id
+      const hasAnyActiveChild = this.parentLinks.some(
+        (pl) => pl.user_id === existingParent.id && Boolean(this.sasaran.get(pl.sasaran_id)?.status_aktif)
       );
-      if (!alreadyLinked) {
-        this.parentLinks.push({ user_id: existingParent.id, sasaran_id: child.id });
+      if (!hasAnyActiveChild) {
+        this.parentLinks = this.parentLinks.filter((pl) => pl.user_id !== existingParent.id);
+        this.users.delete(existingParent.id);
+        existingParent = void 0;
+      } else {
+        const alreadyLinked = this.parentLinks.some(
+          (pl) => pl.user_id === existingParent.id && pl.sasaran_id === child.id
+        );
+        if (!alreadyLinked) {
+          this.parentLinks.push({ user_id: existingParent.id, sasaran_id: child.id });
+        }
+        this.addAuditLog(staffUserId, "LINK_PARENT_ACCOUNT", "parent_links", child.id);
+        return {
+          user_id: existingParent.id,
+          nama: existingParent.nama,
+          no_hp: normalizedPhone,
+          sasaran_id: child.id,
+          sasaran_nama: child.nama,
+          sudah_ada_sebelumnya: true,
+          pin_awal: null
+        };
       }
-      this.addAuditLog(staffUserId, "LINK_PARENT_ACCOUNT", "parent_links", child.id);
-      return {
-        user_id: existingParent.id,
-        nama: existingParent.nama,
-        no_hp: normalizedPhone,
-        sasaran_id: child.id,
-        sasaran_nama: child.nama,
-        sudah_ada_sebelumnya: true,
-        pin_awal: null
-      };
     }
     const pinAwal = crypto2.randomInt(1e5, 1e6).toString();
     const newParentId = crypto2.randomUUID();
@@ -3237,33 +3261,44 @@ async function createOrLinkParentSupabase(staffUserId, input) {
     if (existingProfile.role !== "orang_tua") {
       throw new Error("PHONE_USED_BY_STAFF");
     }
-    await admin.from("parent_links").upsert(
-      {
-        user_id: existingProfile.id,
-        sasaran_id: child.id,
-        created_by: staffUserId
-      },
-      { onConflict: "user_id,sasaran_id" }
-    );
-    await admin.from("audit_log").insert({
-      user_id: staffUserId,
-      aksi: "LINK_PARENT_ACCOUNT",
-      tabel: "parent_links",
-      record_id: child.id,
-      created_by: staffUserId
+    const { data: existingLinks } = await admin.from("parent_links").select("id, sasaran_id, sasaran(status_aktif)").eq("user_id", existingProfile.id);
+    const hasAnyActiveChild = (existingLinks ?? []).some((row) => {
+      const s = Array.isArray(row.sasaran) ? row.sasaran[0] : row.sasaran;
+      return Boolean(s?.status_aktif);
     });
-    return {
-      user_id: existingProfile.id,
-      nama: existingProfile.nama,
-      no_hp: normalizedPhone,
-      sasaran_id: child.id,
-      sasaran_nama: child.nama,
-      sudah_ada_sebelumnya: true,
-      pin_awal: null
-    };
+    if (!hasAnyActiveChild) {
+      await admin.from("parent_links").delete().eq("user_id", existingProfile.id);
+      await admin.from("profiles").delete().eq("id", existingProfile.id);
+      await admin.auth.admin.deleteUser(existingProfile.id);
+    } else {
+      await admin.from("parent_links").upsert(
+        {
+          user_id: existingProfile.id,
+          sasaran_id: child.id,
+          created_by: staffUserId
+        },
+        { onConflict: "user_id,sasaran_id" }
+      );
+      await admin.from("audit_log").insert({
+        user_id: staffUserId,
+        aksi: "LINK_PARENT_ACCOUNT",
+        tabel: "parent_links",
+        record_id: child.id,
+        created_by: staffUserId
+      });
+      return {
+        user_id: existingProfile.id,
+        nama: existingProfile.nama,
+        no_hp: normalizedPhone,
+        sasaran_id: child.id,
+        sasaran_nama: child.nama,
+        sudah_ada_sebelumnya: true,
+        pin_awal: null
+      };
+    }
   }
   const pinAwal = crypto3.randomInt(1e5, 1e6).toString();
-  const { data: createdAuth, error: createAuthErr } = await admin.auth.admin.createUser({
+  let { data: createdAuth, error: createAuthErr } = await admin.auth.admin.createUser({
     email: syntheticEmail,
     password: pinAwal,
     email_confirm: true,
@@ -3272,6 +3307,39 @@ async function createOrLinkParentSupabase(staffUserId, input) {
       role: "orang_tua"
     }
   });
+  if ((createAuthErr || !createdAuth.user) && createAuthErr?.message?.toLowerCase().includes("already")) {
+    let page = 1;
+    let orphanAuthId = null;
+    while (!orphanAuthId) {
+      const { data: listData } = await admin.auth.admin.listUsers({ page, perPage: 200 });
+      const batch = listData?.users ?? [];
+      const found = batch.find((u) => u.email?.toLowerCase() === syntheticEmail);
+      if (found) {
+        orphanAuthId = found.id;
+        break;
+      }
+      if (batch.length < 200) break;
+      page += 1;
+    }
+    if (orphanAuthId) {
+      const { count: linkCount } = await admin.from("parent_links").select("id", { count: "exact", head: true }).eq("user_id", orphanAuthId);
+      if ((linkCount ?? 0) === 0) {
+        await admin.from("profiles").delete().eq("id", orphanAuthId);
+        await admin.auth.admin.deleteUser(orphanAuthId);
+        const retryRes = await admin.auth.admin.createUser({
+          email: syntheticEmail,
+          password: pinAwal,
+          email_confirm: true,
+          user_metadata: {
+            nama: input.nama_orang_tua,
+            role: "orang_tua"
+          }
+        });
+        createdAuth = retryRes.data;
+        createAuthErr = retryRes.error;
+      }
+    }
+  }
   if (createAuthErr || !createdAuth.user) {
     throw new Error("SUPABASE_CREATE_USER_FAILED");
   }
@@ -3310,6 +3378,25 @@ async function createOrLinkParentSupabase(staffUserId, input) {
     sudah_ada_sebelumnya: false,
     pin_awal: pinAwal
   };
+}
+async function cleanupOrphanParentUsersSupabase(admin, staffUserId, candidateUserIds) {
+  const uniqueIds = Array.from(new Set(candidateUserIds.filter(Boolean)));
+  for (const parentUserId of uniqueIds) {
+    const { data: prof } = await admin.from("profiles").select("id, role").eq("id", parentUserId).maybeSingle();
+    if (!prof || prof.role !== "orang_tua") continue;
+    const { count } = await admin.from("parent_links").select("id", { count: "exact", head: true }).eq("user_id", parentUserId);
+    if ((count ?? 0) === 0) {
+      await admin.from("profiles").delete().eq("id", parentUserId);
+      await admin.auth.admin.deleteUser(parentUserId);
+      await admin.from("audit_log").insert({
+        user_id: staffUserId,
+        aksi: "DELETE_ORPHAN_PARENT_ACCOUNT",
+        tabel: "profiles",
+        record_id: parentUserId,
+        created_by: staffUserId
+      });
+    }
+  }
 }
 function createApiApp() {
   const app2 = express();
@@ -4097,6 +4184,7 @@ function createApiApp() {
       try {
         const admin = createSupabaseAdminClient();
         if (!parsed.data.status_aktif) {
+          const { data: linkedParents } = await admin.from("parent_links").select("user_id").eq("sasaran_id", sasaranId);
           const { data: deleted, error: delErr } = await admin.from("sasaran").delete().eq("id", sasaranId).select().maybeSingle();
           if (delErr) {
             console.error("[PATCH /api/sasaran/:id/status delete] error:", delErr.code, delErr.message);
@@ -4107,6 +4195,11 @@ function createApiApp() {
             res.status(404).json({ error: "Data sasaran tidak ditemukan." });
             return;
           }
+          await cleanupOrphanParentUsersSupabase(
+            admin,
+            user.id,
+            (linkedParents ?? []).map((r) => r.user_id)
+          );
           await admin.from("audit_log").insert({
             user_id: user.id,
             aksi: "DELETE_SASARAN",
@@ -4153,6 +4246,7 @@ function createApiApp() {
       }
       try {
         const admin = createSupabaseAdminClient();
+        const { data: linkedParents } = await admin.from("parent_links").select("user_id").eq("sasaran_id", sasaranId);
         const { data: deleted, error: delErr } = await admin.from("sasaran").delete().eq("id", sasaranId).select().maybeSingle();
         if (delErr) {
           console.error("[DELETE /api/sasaran/:id] error:", delErr.code, delErr.message);
@@ -4163,6 +4257,11 @@ function createApiApp() {
           res.status(404).json({ error: "Data sasaran tidak ditemukan." });
           return;
         }
+        await cleanupOrphanParentUsersSupabase(
+          admin,
+          user.id,
+          (linkedParents ?? []).map((r) => r.user_id)
+        );
         await admin.from("audit_log").insert({
           user_id: user.id,
           aksi: "DELETE_SASARAN",

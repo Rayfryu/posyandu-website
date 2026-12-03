@@ -85,4 +85,74 @@ describe('Isolasi Data Orang Tua (PreviewMemoryStore)', () => {
     expect(summaryA.artikel.every((a) => a.terbit)).toBe(true);
     expect(summaryA.artikel.some((a) => a.slug === 'draft-internal-staf')).toBe(false);
   });
+
+  it('Menghapus akun orang tua yatim saat semua anak dinonaktifkan/dihapus sehingga daftar ulang memakai nomor HP sama mendapat PIN baru', () => {
+    const store = new PreviewMemoryStore();
+    const adminRes = store.bootstrapInitialAdmin({
+      nama: 'Admin Posyandu',
+      email: 'admin@posyandu.local',
+      password: 'PasswordKuat123!',
+      includeDemoRoles: false,
+    });
+    const adminId = adminRes.admin.id;
+
+    const first = store.createSasaran(adminId, {
+      kategori: 'balita',
+      nik: '3201010101240011',
+      nama: 'Balita Pertama',
+      jenis_kelamin: 'L',
+      tgl_lahir: '2024-04-01',
+      alamat: 'Jl. Melati',
+      rt: '01',
+      rw: '01',
+      no_hp: '085890580418',
+      status_aktif: true,
+      balita_detail: {
+        nama_ibu: 'Ibu Lama',
+        nama_ayah: '',
+        no_kk: '',
+        anak_ke: 1,
+        bb_lahir_kg: null,
+        pb_lahir_cm: null,
+        punya_kms: true,
+      },
+      buat_akun_ortu: true,
+    });
+
+    const firstParentId = first.parentAccount!.user_id;
+    expect(first.parentAccount?.sudah_ada_sebelumnya).toBe(false);
+    expect(first.parentAccount?.pin_awal).toMatch(/^\d{6}$/);
+
+    // Nonaktifkan -> hapus anak beserta akun orang tua yatimnya
+    store.setSasaranStatus(adminId, first.item.id, false);
+    expect(store.getUserById(firstParentId)).toBeNull();
+
+    // Daftarkan balita baru dengan nomor HP yang sama -> harus membuat akun baru + PIN baru
+    const second = store.createSasaran(adminId, {
+      kategori: 'balita',
+      nik: '3201010101240012',
+      nama: 'Balita Baru',
+      jenis_kelamin: 'L',
+      tgl_lahir: '2024-06-01',
+      alamat: 'Jl. Melati',
+      rt: '01',
+      rw: '01',
+      no_hp: '085890580418',
+      status_aktif: true,
+      balita_detail: {
+        nama_ibu: 'Ibu Baru',
+        nama_ayah: '',
+        no_kk: '',
+        anak_ke: 1,
+        bb_lahir_kg: null,
+        pb_lahir_cm: null,
+        punya_kms: true,
+      },
+      buat_akun_ortu: true,
+    });
+
+    expect(second.parentAccount?.sudah_ada_sebelumnya).toBe(false);
+    expect(second.parentAccount?.nama).toBe('Ibu Baru');
+    expect(second.parentAccount?.pin_awal).toMatch(/^\d{6}$/);
+  });
 });
