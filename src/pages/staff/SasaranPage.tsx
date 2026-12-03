@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertTriangle,
   FileSpreadsheet,
   IdCard,
   KeyRound,
@@ -8,6 +9,7 @@ import {
   Pencil,
   Power,
   Search,
+  Trash2,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -66,6 +68,7 @@ export function SasaranPage() {
     child?: SasaranRecord | null;
   } | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<SasaranRecord | null>(null);
   const [printingCardId, setPrintingCardId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -98,22 +101,44 @@ export function SasaranPage() {
   }, [loadSasaran]);
 
   const handleToggleStatus = async (record: SasaranRecord) => {
+    if (record.status_aktif) {
+      setConfirmDeleteTarget(record);
+      return;
+    }
+
     setTogglingId(record.id);
     setErrorMsg(null);
     setBannerMsg(null);
     try {
       await apiFetch(`/api/sasaran/${record.id}/status`, {
         method: 'PATCH',
-        body: JSON.stringify({ status_aktif: !record.status_aktif }),
+        body: JSON.stringify({ status_aktif: true }),
       });
-      setBannerMsg(
-        record.status_aktif
-          ? `${record.nama} dinonaktifkan (riwayat kesehatannya tetap tersimpan aman).`
-          : `${record.nama} diaktifkan kembali.`
-      );
+      setBannerMsg(`${record.nama} diaktifkan kembali.`);
       await loadSasaran();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal mengubah status sasaran.');
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const handleConfirmDeactivateDelete = async () => {
+    if (!confirmDeleteTarget) return;
+    const target = confirmDeleteTarget;
+    setTogglingId(target.id);
+    setErrorMsg(null);
+    setBannerMsg(null);
+    try {
+      await apiFetch(`/api/sasaran/${target.id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status_aktif: false }),
+      });
+      setConfirmDeleteTarget(null);
+      setBannerMsg(`${target.nama} berhasil dinonaktifkan dan dihapus permanen dari database.`);
+      await loadSasaran();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menghapus data sasaran.');
     } finally {
       setTogglingId(null);
     }
@@ -151,8 +176,8 @@ export function SasaranPage() {
               Buku Induk Sasaran Posyandu
             </h2>
             <p className="text-base text-slate-600">
-              Kelola data Balita, Ibu Hamil, Ibu Nifas, dan Lansia. Data tidak dihapus permanen agar
-              riwayat kesehatan tetap utuh.
+              Kelola data Balita, Ibu Hamil, Ibu Nifas, dan Lansia. Menonaktifkan sasaran akan
+              menghapus data sasaran tersebut beserta riwayatnya dari database.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -570,6 +595,55 @@ export function SasaranPage() {
           childRecord={pinResult.child}
           onClose={() => setPinResult(null)}
         />
+      )}
+
+      {/* Modal Konfirmasi Nonaktifkan & Hapus dari Database */}
+      {confirmDeleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-delete-sasaran-title"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <SurfaceCard className="w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-xl bg-red-50 text-clinical-danger flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <h3
+                  id="confirm-delete-sasaran-title"
+                  className="font-display font-bold text-lg text-slate-900"
+                >
+                  Nonaktifkan &amp; Hapus Sasaran?
+                </h3>
+                <p className="text-sm text-slate-600 leading-relaxed">
+                  Data <strong>{confirmDeleteTarget.nama}</strong> ({KATEGORI_LABELS[confirmDeleteTarget.kategori]}) akan{' '}
+                  <strong>dihapus permanen dari database</strong> beserta seluruh riwayat pengukuran dan pelayanannya.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={togglingId === confirmDeleteTarget.id}
+                onClick={() => setConfirmDeleteTarget(null)}
+              >
+                Batal
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                loading={togglingId === confirmDeleteTarget.id}
+                onClick={() => void handleConfirmDeactivateDelete()}
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Ya, Nonaktifkan &amp; Hapus</span>
+              </Button>
+            </div>
+          </SurfaceCard>
+        </div>
       )}
     </StaffLayout>
   );

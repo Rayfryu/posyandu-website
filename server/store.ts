@@ -876,23 +876,65 @@ export class PreviewMemoryStore {
     return this.hydrateSasaran(updated);
   }
 
+  deleteSasaran(userId: string, id: string): SasaranRecord {
+    const existing = this.sasaran.get(id);
+    if (!existing) {
+      throw new Error('NOT_FOUND');
+    }
+    const snapshot = this.hydrateSasaran(existing);
+
+    this.sasaran.delete(id);
+    this.balitaDetails.delete(id);
+    this.ibuDetails.delete(id);
+    this.parentLinks = this.parentLinks.filter((l) => l.sasaran_id !== id);
+
+    for (const [kId, k] of this.kunjungan.entries()) {
+      if (k.sasaran_id === id) {
+        this.kunjungan.delete(kId);
+        this.pengukuran.delete(kId);
+        this.hasilGizi.delete(kId);
+        this.pemeriksaanIbu.delete(kId);
+        this.konselingMeja4.delete(kId);
+      }
+    }
+
+    for (const [imId, im] of this.imunisasiRiwayat.entries()) {
+      if (im.sasaran_id === id) {
+        this.imunisasiRiwayat.delete(imId);
+      }
+    }
+
+    for (const [vitId, vit] of this.vitaminRiwayat.entries()) {
+      if (vit.sasaran_id === id) {
+        this.vitaminRiwayat.delete(vitId);
+      }
+    }
+
+    for (const [perId, per] of this.peringatan.entries()) {
+      if (per.sasaran_id === id) {
+        this.peringatan.delete(perId);
+      }
+    }
+
+    this.addAuditLog(userId, 'DELETE_SASARAN', 'sasaran', id);
+    return snapshot;
+  }
+
   setSasaranStatus(userId: string, id: string, status_aktif: boolean): SasaranRecord {
+    if (!status_aktif) {
+      return this.deleteSasaran(userId, id);
+    }
     const existing = this.sasaran.get(id);
     if (!existing) {
       throw new Error('NOT_FOUND');
     }
     const updated: InternalSasaranRow = {
       ...existing,
-      status_aktif,
+      status_aktif: true,
       updated_at: new Date().toISOString(),
     };
     this.sasaran.set(id, updated);
-    this.addAuditLog(
-      userId,
-      status_aktif ? 'ACTIVATE_SASARAN' : 'DEACTIVATE_SASARAN',
-      'sasaran',
-      id
-    );
+    this.addAuditLog(userId, 'ACTIVATE_SASARAN', 'sasaran', id);
     return this.hydrateSasaran(updated);
   }
 

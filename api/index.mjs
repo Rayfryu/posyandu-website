@@ -1541,23 +1541,58 @@ Ibu hamil membutuhkan tambahan energi, protein, dan zat besi untuk pertumbuhan j
     this.addAuditLog(userId, "UPDATE_SASARAN", "sasaran", id);
     return this.hydrateSasaran(updated);
   }
+  deleteSasaran(userId, id) {
+    const existing = this.sasaran.get(id);
+    if (!existing) {
+      throw new Error("NOT_FOUND");
+    }
+    const snapshot = this.hydrateSasaran(existing);
+    this.sasaran.delete(id);
+    this.balitaDetails.delete(id);
+    this.ibuDetails.delete(id);
+    this.parentLinks = this.parentLinks.filter((l) => l.sasaran_id !== id);
+    for (const [kId, k] of this.kunjungan.entries()) {
+      if (k.sasaran_id === id) {
+        this.kunjungan.delete(kId);
+        this.pengukuran.delete(kId);
+        this.hasilGizi.delete(kId);
+        this.pemeriksaanIbu.delete(kId);
+        this.konselingMeja4.delete(kId);
+      }
+    }
+    for (const [imId, im] of this.imunisasiRiwayat.entries()) {
+      if (im.sasaran_id === id) {
+        this.imunisasiRiwayat.delete(imId);
+      }
+    }
+    for (const [vitId, vit] of this.vitaminRiwayat.entries()) {
+      if (vit.sasaran_id === id) {
+        this.vitaminRiwayat.delete(vitId);
+      }
+    }
+    for (const [perId, per] of this.peringatan.entries()) {
+      if (per.sasaran_id === id) {
+        this.peringatan.delete(perId);
+      }
+    }
+    this.addAuditLog(userId, "DELETE_SASARAN", "sasaran", id);
+    return snapshot;
+  }
   setSasaranStatus(userId, id, status_aktif) {
+    if (!status_aktif) {
+      return this.deleteSasaran(userId, id);
+    }
     const existing = this.sasaran.get(id);
     if (!existing) {
       throw new Error("NOT_FOUND");
     }
     const updated = {
       ...existing,
-      status_aktif,
+      status_aktif: true,
       updated_at: (/* @__PURE__ */ new Date()).toISOString()
     };
     this.sasaran.set(id, updated);
-    this.addAuditLog(
-      userId,
-      status_aktif ? "ACTIVATE_SASARAN" : "DEACTIVATE_SASARAN",
-      "sasaran",
-      id
-    );
+    this.addAuditLog(userId, "ACTIVATE_SASARAN", "sasaran", id);
     return this.hydrateSasaran(updated);
   }
   importSasaranBatch(userId, items) {
@@ -4047,8 +4082,13 @@ function createApiApp() {
       const env = getSupabaseEnv();
       if (!env.isConfigured) {
         try {
-          const item = previewStore.setSasaranStatus(user.id, sasaranId, parsed.data.status_aktif);
-          res.json({ item });
+          if (!parsed.data.status_aktif) {
+            const item2 = previewStore.deleteSasaran(user.id, sasaranId);
+            res.json({ deleted: true, item: item2 });
+            return;
+          }
+          const item = previewStore.setSasaranStatus(user.id, sasaranId, true);
+          res.json({ deleted: false, item });
         } catch {
           res.status(404).json({ error: "Data sasaran tidak ditemukan." });
         }
@@ -4056,21 +4096,83 @@ function createApiApp() {
       }
       try {
         const admin = createSupabaseAdminClient();
-        const { data, error } = await admin.from("sasaran").update({ status_aktif: parsed.data.status_aktif }).eq("id", sasaranId).select().single();
+        if (!parsed.data.status_aktif) {
+          const { data: deleted, error: delErr } = await admin.from("sasaran").delete().eq("id", sasaranId).select().maybeSingle();
+          if (delErr) {
+            console.error("[PATCH /api/sasaran/:id/status delete] error:", delErr.code, delErr.message);
+            res.status(500).json({ error: "Gagal menghapus data sasaran dari database." });
+            return;
+          }
+          if (!deleted) {
+            res.status(404).json({ error: "Data sasaran tidak ditemukan." });
+            return;
+          }
+          await admin.from("audit_log").insert({
+            user_id: user.id,
+            aksi: "DELETE_SASARAN",
+            tabel: "sasaran",
+            record_id: sasaranId,
+            created_by: user.id
+          });
+          res.json({ deleted: true, item: deleted });
+          return;
+        }
+        const { data, error } = await admin.from("sasaran").update({ status_aktif: true }).eq("id", sasaranId).select().single();
         if (error || !data) {
           res.status(404).json({ error: "Data sasaran tidak ditemukan." });
           return;
         }
         await admin.from("audit_log").insert({
           user_id: user.id,
-          aksi: parsed.data.status_aktif ? "ACTIVATE_SASARAN" : "DEACTIVATE_SASARAN",
+          aksi: "ACTIVATE_SASARAN",
           tabel: "sasaran",
           record_id: sasaranId,
           created_by: user.id
         });
-        res.json({ item: data });
+        res.json({ deleted: false, item: data });
       } catch {
         res.status(500).json({ error: "Gagal memperbarui status sasaran." });
+      }
+    }
+  );
+  app2.delete(
+    "/api/sasaran/:id",
+    requireAuth(["admin", "kader", "bidan"]),
+    async (req, res) => {
+      const user = req.userProfile;
+      const sasaranId = req.params.id;
+      const env = getSupabaseEnv();
+      if (!env.isConfigured) {
+        try {
+          const item = previewStore.deleteSasaran(user.id, sasaranId);
+          res.json({ deleted: true, item });
+        } catch {
+          res.status(404).json({ error: "Data sasaran tidak ditemukan." });
+        }
+        return;
+      }
+      try {
+        const admin = createSupabaseAdminClient();
+        const { data: deleted, error: delErr } = await admin.from("sasaran").delete().eq("id", sasaranId).select().maybeSingle();
+        if (delErr) {
+          console.error("[DELETE /api/sasaran/:id] error:", delErr.code, delErr.message);
+          res.status(500).json({ error: "Gagal menghapus data sasaran dari database." });
+          return;
+        }
+        if (!deleted) {
+          res.status(404).json({ error: "Data sasaran tidak ditemukan." });
+          return;
+        }
+        await admin.from("audit_log").insert({
+          user_id: user.id,
+          aksi: "DELETE_SASARAN",
+          tabel: "sasaran",
+          record_id: sasaranId,
+          created_by: user.id
+        });
+        res.json({ deleted: true, item: deleted });
+      } catch {
+        res.status(500).json({ error: "Gagal menghapus data sasaran." });
       }
     }
   );
