@@ -17,17 +17,16 @@ function getSessionSecret(mode: 'supabase' | 'preview' = 'supabase'): string {
       .digest('hex');
   }
 
-  if (mode === 'preview' && process.env.VERCEL === '1') {
+  if (mode === 'preview' && (process.env.VERCEL === '1' || process.env.NODE_ENV === 'production')) {
     const scope =
       process.env.VERCEL_PROJECT_PRODUCTION_URL ||
       process.env.VERCEL_URL ||
-      process.env.VERCEL_GIT_COMMIT_SHA;
-    if (scope) {
-      return crypto
-        .createHmac('sha256', scope)
-        .update('siposyandu-vercel-preview-demo-v1')
-        .digest('hex');
-    }
+      process.env.VERCEL_GIT_COMMIT_SHA ||
+      'siposyandu-preview-demo-scope';
+    return crypto
+      .createHmac('sha256', scope)
+      .update('siposyandu-vercel-preview-demo-v1')
+      .digest('hex');
   }
 
   return EPHEMERAL_SECRET;

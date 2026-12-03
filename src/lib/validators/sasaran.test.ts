@@ -29,6 +29,31 @@ describe('Validator Data Sasaran & Akun Orang Tua', () => {
 
     expect(
       sasaranInputSchema.safeParse({
+        kategori: 'ibu_hamil',
+        nik: '3201010101950002',
+        nama: 'Ibu Sari',
+        jenis_kelamin: 'P',
+        tgl_lahir: '1995-04-12',
+        alamat: 'Jl. Melati No. 5',
+        rt: '01',
+        rw: '02',
+        no_hp: '',
+        status_aktif: true,
+        balita_detail: null,
+        ibu_detail: {
+          hpht: '',
+          hpl: '',
+          gravida: Number.NaN,
+          para: Number.NaN,
+          tgl_persalinan: '',
+          golongan_darah: '',
+        },
+        buat_akun_ortu: false,
+      }).success
+    ).toBe(true);
+
+    expect(
+      sasaranInputSchema.safeParse({
         kategori: 'balita',
         nik: '3201010101240003',
         nama: 'Adit Pratama',

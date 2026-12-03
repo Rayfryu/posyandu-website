@@ -1030,7 +1030,18 @@ export function createApiApp(): express.Express {
     '/api/sasaran',
     requireAuth(['admin', 'kader', 'bidan']),
     async (req: AuthenticatedRequest, res: Response) => {
-      const parsed = sasaranInputSchema.safeParse(req.body);
+      const normalizedBody =
+        req.body && typeof req.body === 'object'
+          ? {
+              ...req.body,
+              balita_detail: req.body.kategori === 'balita' ? req.body.balita_detail : null,
+              ibu_detail:
+                req.body.kategori === 'ibu_hamil' || req.body.kategori === 'ibu_nifas'
+                  ? req.body.ibu_detail
+                  : null,
+            }
+          : req.body;
+      const parsed = sasaranInputSchema.safeParse(normalizedBody);
       if (!parsed.success) {
         res.status(400).json({
           error: parsed.error.issues[0]?.message || 'Data sasaran tidak valid.',
@@ -1083,30 +1094,43 @@ export function createApiApp(): express.Express {
           .select()
           .single();
 
-        if (insertErr) {
-          if (insertErr.code === '23505') {
+        if (insertErr || !inserted) {
+          if (insertErr?.code === '23505') {
             res.status(409).json({ error: 'NIK sudah terdaftar pada sistem.' });
             return;
           }
+          console.error('[POST /api/sasaran] sasaran insert error:', insertErr?.code, insertErr?.message);
           res.status(500).json({ error: 'Gagal menyimpan data sasaran.' });
           return;
         }
 
         if (parsed.data.kategori === 'balita' && parsed.data.balita_detail) {
-          await admin.from('balita_detail').insert({
+          const { error: balitaErr } = await admin.from('balita_detail').insert({
             sasaran_id: inserted.id,
             ...parsed.data.balita_detail,
             created_by: user.id,
           });
+          if (balitaErr) {
+            console.error('[POST /api/sasaran] balita_detail insert error:', balitaErr.code, balitaErr.message);
+            await admin.from('sasaran').delete().eq('id', inserted.id);
+            res.status(500).json({ error: 'Gagal menyimpan detail data balita.' });
+            return;
+          }
         } else if (
           (parsed.data.kategori === 'ibu_hamil' || parsed.data.kategori === 'ibu_nifas') &&
           parsed.data.ibu_detail
         ) {
-          await admin.from('ibu_detail').insert({
+          const { error: ibuErr } = await admin.from('ibu_detail').insert({
             sasaran_id: inserted.id,
             ...parsed.data.ibu_detail,
             created_by: user.id,
           });
+          if (ibuErr) {
+            console.error('[POST /api/sasaran] ibu_detail insert error:', ibuErr.code, ibuErr.message);
+            await admin.from('sasaran').delete().eq('id', inserted.id);
+            res.status(500).json({ error: 'Gagal menyimpan detail data kehamilan/nifas.' });
+            return;
+          }
         }
 
         await admin.from('audit_log').insert({
@@ -1142,7 +1166,18 @@ export function createApiApp(): express.Express {
     requireAuth(['admin', 'kader', 'bidan']),
     async (req: AuthenticatedRequest, res: Response) => {
       const sasaranId = req.params.id;
-      const parsed = sasaranInputSchema.safeParse(req.body);
+      const normalizedBody =
+        req.body && typeof req.body === 'object'
+          ? {
+              ...req.body,
+              balita_detail: req.body.kategori === 'balita' ? req.body.balita_detail : null,
+              ibu_detail:
+                req.body.kategori === 'ibu_hamil' || req.body.kategori === 'ibu_nifas'
+                  ? req.body.ibu_detail
+                  : null,
+            }
+          : req.body;
+      const parsed = sasaranInputSchema.safeParse(normalizedBody);
       if (!parsed.success) {
         res.status(400).json({
           error: parsed.error.issues[0]?.message || 'Data sasaran tidak valid.',
@@ -1205,24 +1240,34 @@ export function createApiApp(): express.Express {
         }
 
         if (parsed.data.kategori === 'balita' && parsed.data.balita_detail) {
-          await admin.from('balita_detail').upsert(
+          const { error: balitaErr } = await admin.from('balita_detail').upsert(
             {
               sasaran_id: sasaranId,
               ...parsed.data.balita_detail,
             },
             { onConflict: 'sasaran_id' }
           );
+          if (balitaErr) {
+            console.error('[PUT /api/sasaran] balita_detail upsert error:', balitaErr.code, balitaErr.message);
+            res.status(500).json({ error: 'Gagal memperbarui detail data balita.' });
+            return;
+          }
         } else if (
           (parsed.data.kategori === 'ibu_hamil' || parsed.data.kategori === 'ibu_nifas') &&
           parsed.data.ibu_detail
         ) {
-          await admin.from('ibu_detail').upsert(
+          const { error: ibuErr } = await admin.from('ibu_detail').upsert(
             {
               sasaran_id: sasaranId,
               ...parsed.data.ibu_detail,
             },
             { onConflict: 'sasaran_id' }
           );
+          if (ibuErr) {
+            console.error('[PUT /api/sasaran] ibu_detail upsert error:', ibuErr.code, ibuErr.message);
+            res.status(500).json({ error: 'Gagal memperbarui detail data kehamilan/nifas.' });
+            return;
+          }
         }
 
         await admin.from('audit_log').insert({

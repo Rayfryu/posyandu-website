@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useForm, Controller } from 'react-hook-form';
+import { useForm, Controller, type FieldErrors } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Save, X } from 'lucide-react';
@@ -14,6 +14,39 @@ import {
 import { AlertBanner, Button, FormField, Input, SurfaceCard } from '../ui/Primitives';
 
 type SasaranFormFields = z.input<typeof sasaranInputSchema>;
+
+const EMPTY_BALITA_DETAIL: NonNullable<SasaranFormFields['balita_detail']> = {
+  nama_ibu: '',
+  nama_ayah: '',
+  no_kk: '',
+  anak_ke: null,
+  bb_lahir_kg: null,
+  pb_lahir_cm: null,
+  punya_kms: true,
+};
+
+const EMPTY_IBU_DETAIL: NonNullable<SasaranFormFields['ibu_detail']> = {
+  hpht: '',
+  hpl: '',
+  gravida: null,
+  para: null,
+  tgl_persalinan: '',
+  golongan_darah: '',
+};
+
+function findFirstErrorMessage(errors: FieldErrors<SasaranFormFields>): string | null {
+  for (const value of Object.values(errors)) {
+    if (!value) continue;
+    if (typeof value === 'object' && 'message' in value && typeof value.message === 'string') {
+      return value.message;
+    }
+    if (typeof value === 'object') {
+      const nested = findFirstErrorMessage(value as FieldErrors<SasaranFormFields>);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
 
 export function SasaranFormModal({
   editing,
@@ -41,43 +74,34 @@ export function SasaranFormModal({
           no_hp: editing.no_hp || '',
           status_aktif: editing.status_aktif,
           buat_akun_ortu: false,
-          balita_detail: editing.balita_detail
-            ? {
-                nama_ibu: editing.balita_detail.nama_ibu,
-                nama_ayah: editing.balita_detail.nama_ayah,
-                no_kk: editing.balita_detail.no_kk,
-                anak_ke: editing.balita_detail.anak_ke,
-                bb_lahir_kg: editing.balita_detail.bb_lahir_kg,
-                pb_lahir_cm: editing.balita_detail.pb_lahir_cm,
-                punya_kms: editing.balita_detail.punya_kms,
-              }
-            : {
-                nama_ibu: '',
-                nama_ayah: '',
-                no_kk: '',
-                anak_ke: null,
-                bb_lahir_kg: null,
-                pb_lahir_cm: null,
-                punya_kms: true,
-              },
-          ibu_detail: editing.ibu_detail
-            ? {
-                hpht: editing.ibu_detail.hpht || '',
-                hpl: editing.ibu_detail.hpl || '',
-                gravida: editing.ibu_detail.gravida,
-                para: editing.ibu_detail.para,
-                tgl_persalinan: editing.ibu_detail.tgl_persalinan || '',
-                golongan_darah:
-                  (editing.ibu_detail.golongan_darah as '' | 'A' | 'B' | 'AB' | 'O') || '',
-              }
-            : {
-                hpht: '',
-                hpl: '',
-                gravida: null,
-                para: null,
-                tgl_persalinan: '',
-                golongan_darah: '',
-              },
+          balita_detail:
+            editing.kategori === 'balita'
+              ? editing.balita_detail
+                ? {
+                    nama_ibu: editing.balita_detail.nama_ibu,
+                    nama_ayah: editing.balita_detail.nama_ayah,
+                    no_kk: editing.balita_detail.no_kk,
+                    anak_ke: editing.balita_detail.anak_ke,
+                    bb_lahir_kg: editing.balita_detail.bb_lahir_kg,
+                    pb_lahir_cm: editing.balita_detail.pb_lahir_cm,
+                    punya_kms: editing.balita_detail.punya_kms,
+                  }
+                : { ...EMPTY_BALITA_DETAIL }
+              : null,
+          ibu_detail:
+            editing.kategori === 'ibu_hamil' || editing.kategori === 'ibu_nifas'
+              ? editing.ibu_detail
+                ? {
+                    hpht: editing.ibu_detail.hpht || '',
+                    hpl: editing.ibu_detail.hpl || '',
+                    gravida: editing.ibu_detail.gravida,
+                    para: editing.ibu_detail.para,
+                    tgl_persalinan: editing.ibu_detail.tgl_persalinan || '',
+                    golongan_darah:
+                      (editing.ibu_detail.golongan_darah as '' | 'A' | 'B' | 'AB' | 'O') || '',
+                  }
+                : { ...EMPTY_IBU_DETAIL }
+              : null,
         }
       : {
           kategori: 'balita',
@@ -91,43 +115,56 @@ export function SasaranFormModal({
           no_hp: '',
           status_aktif: true,
           buat_akun_ortu: true,
-          balita_detail: {
-            nama_ibu: '',
-            nama_ayah: '',
-            no_kk: '',
-            anak_ke: null,
-            bb_lahir_kg: null,
-            pb_lahir_cm: null,
-            punya_kms: true,
-          },
-          ibu_detail: {
-            hpht: '',
-            hpl: '',
-            gravida: null,
-            para: null,
-            tgl_persalinan: '',
-            golongan_darah: '',
-          },
+          balita_detail: { ...EMPTY_BALITA_DETAIL },
+          ibu_detail: null,
         },
   });
 
   const kategori = form.watch('kategori');
 
   useEffect(() => {
+    setServerError(null);
     if (kategori === 'ibu_hamil' || kategori === 'ibu_nifas') {
-      form.setValue('jenis_kelamin', 'P');
+      form.setValue('jenis_kelamin', 'P', { shouldValidate: false });
+      form.setValue('balita_detail', null, { shouldValidate: false });
+      form.setValue('buat_akun_ortu', false, { shouldValidate: false });
+      if (!form.getValues('ibu_detail')) {
+        form.setValue('ibu_detail', { ...EMPTY_IBU_DETAIL }, { shouldValidate: false });
+      }
+      form.clearErrors(['balita_detail', 'jenis_kelamin', 'no_hp']);
+    } else if (kategori === 'lansia') {
+      form.setValue('balita_detail', null, { shouldValidate: false });
+      form.setValue('ibu_detail', null, { shouldValidate: false });
+      form.setValue('buat_akun_ortu', false, { shouldValidate: false });
+      form.clearErrors(['balita_detail', 'ibu_detail', 'no_hp']);
+    } else {
+      form.setValue('ibu_detail', null, { shouldValidate: false });
+      if (!form.getValues('balita_detail')) {
+        form.setValue('balita_detail', { ...EMPTY_BALITA_DETAIL }, { shouldValidate: false });
+      }
+      form.clearErrors(['ibu_detail']);
     }
   }, [kategori, form]);
+
+  const onInvalid = (errors: FieldErrors<SasaranFormFields>) => {
+    const firstMsg = findFirstErrorMessage(errors);
+    setServerError(firstMsg || 'Periksa kembali isian formulir yang masih belum lengkap atau tidak valid.');
+  };
 
   const onSubmit = async (values: SasaranInput) => {
     setServerError(null);
     const payload: SasaranInput = {
       ...values,
+      jenis_kelamin:
+        values.kategori === 'ibu_hamil' || values.kategori === 'ibu_nifas'
+          ? 'P'
+          : values.jenis_kelamin,
       balita_detail: values.kategori === 'balita' ? values.balita_detail : null,
       ibu_detail:
         values.kategori === 'ibu_hamil' || values.kategori === 'ibu_nifas'
           ? values.ibu_detail
           : null,
+      buat_akun_ortu: values.kategori === 'balita' ? values.buat_akun_ortu : false,
     };
 
     try {
@@ -181,7 +218,7 @@ export function SasaranFormModal({
 
         {serverError && <AlertBanner tone="danger" message={serverError} />}
 
-        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5">
+        <form onSubmit={form.handleSubmit(onSubmit, onInvalid)} className="space-y-5">
           {/* Pilihan Kategori */}
           <div className="space-y-1.5">
             <label className="block text-base font-medium text-slate-800">
@@ -252,15 +289,23 @@ export function SasaranFormModal({
               required
               error={form.formState.errors.jenis_kelamin?.message}
             >
-              <select
-                id="sas-jk"
-                disabled={kategori === 'ibu_hamil' || kategori === 'ibu_nifas'}
-                {...form.register('jenis_kelamin')}
-                className="w-full min-h-[48px] rounded-xl border border-slate-200 bg-white px-4 text-base text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:bg-slate-50"
-              >
-                <option value="L">Laki-laki (L)</option>
-                <option value="P">Perempuan (P)</option>
-              </select>
+              <Controller
+                control={form.control}
+                name="jenis_kelamin"
+                render={({ field }) => (
+                  <select
+                    id="sas-jk"
+                    disabled={kategori === 'ibu_hamil' || kategori === 'ibu_nifas'}
+                    value={kategori === 'ibu_hamil' || kategori === 'ibu_nifas' ? 'P' : field.value}
+                    onChange={(e) => field.onChange(e.target.value as 'L' | 'P')}
+                    onBlur={field.onBlur}
+                    className="w-full min-h-[48px] rounded-xl border border-slate-200 bg-white px-4 text-base text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:bg-slate-50"
+                  >
+                    <option value="L">Laki-laki (L)</option>
+                    <option value="P">Perempuan (P)</option>
+                  </select>
+                )}
+              />
             </FormField>
 
             <FormField
@@ -382,12 +427,17 @@ export function SasaranFormModal({
                   </FormField>
                 </div>
 
-                <FormField label="Anak Ke-" htmlFor="bal-ke">
+                <FormField
+                  label="Anak Ke-"
+                  htmlFor="bal-ke"
+                  error={form.formState.errors.balita_detail?.anak_ke?.message}
+                >
                   <Input
                     id="bal-ke"
                     type="number"
                     min={1}
                     {...form.register('balita_detail.anak_ke', { valueAsNumber: true })}
+                    hasError={Boolean(form.formState.errors.balita_detail?.anak_ke)}
                   />
                 </FormField>
 
@@ -457,13 +507,35 @@ export function SasaranFormModal({
                 Data Kehamilan / Nifas
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <FormField label="HPHT" htmlFor="ibu-hpht">
-                  <Input id="ibu-hpht" type="date" {...form.register('ibu_detail.hpht')} />
+                <FormField
+                  label="HPHT"
+                  htmlFor="ibu-hpht"
+                  error={form.formState.errors.ibu_detail?.hpht?.message}
+                >
+                  <Input
+                    id="ibu-hpht"
+                    type="date"
+                    {...form.register('ibu_detail.hpht')}
+                    hasError={Boolean(form.formState.errors.ibu_detail?.hpht)}
+                  />
                 </FormField>
-                <FormField label="HPL (Perkiraan Lahir)" htmlFor="ibu-hpl">
-                  <Input id="ibu-hpl" type="date" {...form.register('ibu_detail.hpl')} />
+                <FormField
+                  label="HPL (Perkiraan Lahir)"
+                  htmlFor="ibu-hpl"
+                  error={form.formState.errors.ibu_detail?.hpl?.message}
+                >
+                  <Input
+                    id="ibu-hpl"
+                    type="date"
+                    {...form.register('ibu_detail.hpl')}
+                    hasError={Boolean(form.formState.errors.ibu_detail?.hpl)}
+                  />
                 </FormField>
-                <FormField label="Golongan Darah" htmlFor="ibu-goldar">
+                <FormField
+                  label="Golongan Darah"
+                  htmlFor="ibu-goldar"
+                  error={form.formState.errors.ibu_detail?.golongan_darah?.message}
+                >
                   <select
                     id="ibu-goldar"
                     {...form.register('ibu_detail.golongan_darah')}
@@ -479,28 +551,43 @@ export function SasaranFormModal({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <FormField label="Gravida (G)" htmlFor="ibu-g">
+                <FormField
+                  label="Gravida (G)"
+                  htmlFor="ibu-g"
+                  error={form.formState.errors.ibu_detail?.gravida?.message}
+                >
                   <Input
                     id="ibu-g"
                     type="number"
                     min={1}
                     {...form.register('ibu_detail.gravida', { valueAsNumber: true })}
+                    hasError={Boolean(form.formState.errors.ibu_detail?.gravida)}
                   />
                 </FormField>
-                <FormField label="Para (P)" htmlFor="ibu-p">
+                <FormField
+                  label="Para (P)"
+                  htmlFor="ibu-p"
+                  error={form.formState.errors.ibu_detail?.para?.message}
+                >
                   <Input
                     id="ibu-p"
                     type="number"
                     min={0}
                     {...form.register('ibu_detail.para', { valueAsNumber: true })}
+                    hasError={Boolean(form.formState.errors.ibu_detail?.para)}
                   />
                 </FormField>
                 {kategori === 'ibu_nifas' && (
-                  <FormField label="Tanggal Persalinan" htmlFor="ibu-salin">
+                  <FormField
+                    label="Tanggal Persalinan"
+                    htmlFor="ibu-salin"
+                    error={form.formState.errors.ibu_detail?.tgl_persalinan?.message}
+                  >
                     <Input
                       id="ibu-salin"
                       type="date"
                       {...form.register('ibu_detail.tgl_persalinan')}
+                      hasError={Boolean(form.formState.errors.ibu_detail?.tgl_persalinan)}
                     />
                   </FormField>
                 )}

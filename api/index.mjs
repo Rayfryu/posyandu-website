@@ -15,11 +15,9 @@ function getSessionSecret(mode = "supabase") {
   if (serviceKey) {
     return crypto.createHmac("sha256", serviceKey).update("siposyandu-session-signing-v1").digest("hex");
   }
-  if (mode === "preview" && process.env.VERCEL === "1") {
-    const scope = process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || process.env.VERCEL_GIT_COMMIT_SHA;
-    if (scope) {
-      return crypto.createHmac("sha256", scope).update("siposyandu-vercel-preview-demo-v1").digest("hex");
-    }
+  if (mode === "preview" && (process.env.VERCEL === "1" || process.env.NODE_ENV === "production")) {
+    const scope = process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || process.env.VERCEL_GIT_COMMIT_SHA || "siposyandu-preview-demo-scope";
+    return crypto.createHmac("sha256", scope).update("siposyandu-vercel-preview-demo-v1").digest("hex");
   }
   return EPHEMERAL_SECRET;
 }
@@ -3830,7 +3828,12 @@ function createApiApp() {
     "/api/sasaran",
     requireAuth(["admin", "kader", "bidan"]),
     async (req, res) => {
-      const parsed = sasaranInputSchema.safeParse(req.body);
+      const normalizedBody = req.body && typeof req.body === "object" ? {
+        ...req.body,
+        balita_detail: req.body.kategori === "balita" ? req.body.balita_detail : null,
+        ibu_detail: req.body.kategori === "ibu_hamil" || req.body.kategori === "ibu_nifas" ? req.body.ibu_detail : null
+      } : req.body;
+      const parsed = sasaranInputSchema.safeParse(normalizedBody);
       if (!parsed.success) {
         res.status(400).json({
           error: parsed.error.issues[0]?.message || "Data sasaran tidak valid."
@@ -3872,26 +3875,39 @@ function createApiApp() {
           status_aktif: parsed.data.status_aktif,
           created_by: user.id
         }).select().single();
-        if (insertErr) {
-          if (insertErr.code === "23505") {
+        if (insertErr || !inserted) {
+          if (insertErr?.code === "23505") {
             res.status(409).json({ error: "NIK sudah terdaftar pada sistem." });
             return;
           }
+          console.error("[POST /api/sasaran] sasaran insert error:", insertErr?.code, insertErr?.message);
           res.status(500).json({ error: "Gagal menyimpan data sasaran." });
           return;
         }
         if (parsed.data.kategori === "balita" && parsed.data.balita_detail) {
-          await admin.from("balita_detail").insert({
+          const { error: balitaErr } = await admin.from("balita_detail").insert({
             sasaran_id: inserted.id,
             ...parsed.data.balita_detail,
             created_by: user.id
           });
+          if (balitaErr) {
+            console.error("[POST /api/sasaran] balita_detail insert error:", balitaErr.code, balitaErr.message);
+            await admin.from("sasaran").delete().eq("id", inserted.id);
+            res.status(500).json({ error: "Gagal menyimpan detail data balita." });
+            return;
+          }
         } else if ((parsed.data.kategori === "ibu_hamil" || parsed.data.kategori === "ibu_nifas") && parsed.data.ibu_detail) {
-          await admin.from("ibu_detail").insert({
+          const { error: ibuErr } = await admin.from("ibu_detail").insert({
             sasaran_id: inserted.id,
             ...parsed.data.ibu_detail,
             created_by: user.id
           });
+          if (ibuErr) {
+            console.error("[POST /api/sasaran] ibu_detail insert error:", ibuErr.code, ibuErr.message);
+            await admin.from("sasaran").delete().eq("id", inserted.id);
+            res.status(500).json({ error: "Gagal menyimpan detail data kehamilan/nifas." });
+            return;
+          }
         }
         await admin.from("audit_log").insert({
           user_id: user.id,
@@ -3923,7 +3939,12 @@ function createApiApp() {
     requireAuth(["admin", "kader", "bidan"]),
     async (req, res) => {
       const sasaranId = req.params.id;
-      const parsed = sasaranInputSchema.safeParse(req.body);
+      const normalizedBody = req.body && typeof req.body === "object" ? {
+        ...req.body,
+        balita_detail: req.body.kategori === "balita" ? req.body.balita_detail : null,
+        ibu_detail: req.body.kategori === "ibu_hamil" || req.body.kategori === "ibu_nifas" ? req.body.ibu_detail : null
+      } : req.body;
+      const parsed = sasaranInputSchema.safeParse(normalizedBody);
       if (!parsed.success) {
         res.status(400).json({
           error: parsed.error.issues[0]?.message || "Data sasaran tidak valid."
@@ -3973,21 +3994,31 @@ function createApiApp() {
           return;
         }
         if (parsed.data.kategori === "balita" && parsed.data.balita_detail) {
-          await admin.from("balita_detail").upsert(
+          const { error: balitaErr } = await admin.from("balita_detail").upsert(
             {
               sasaran_id: sasaranId,
               ...parsed.data.balita_detail
             },
             { onConflict: "sasaran_id" }
           );
+          if (balitaErr) {
+            console.error("[PUT /api/sasaran] balita_detail upsert error:", balitaErr.code, balitaErr.message);
+            res.status(500).json({ error: "Gagal memperbarui detail data balita." });
+            return;
+          }
         } else if ((parsed.data.kategori === "ibu_hamil" || parsed.data.kategori === "ibu_nifas") && parsed.data.ibu_detail) {
-          await admin.from("ibu_detail").upsert(
+          const { error: ibuErr } = await admin.from("ibu_detail").upsert(
             {
               sasaran_id: sasaranId,
               ...parsed.data.ibu_detail
             },
             { onConflict: "sasaran_id" }
           );
+          if (ibuErr) {
+            console.error("[PUT /api/sasaran] ibu_detail upsert error:", ibuErr.code, ibuErr.message);
+            res.status(500).json({ error: "Gagal memperbarui detail data kehamilan/nifas." });
+            return;
+          }
         }
         await admin.from("audit_log").insert({
           user_id: user.id,

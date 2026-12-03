@@ -14,11 +14,16 @@ Aplikasi web mobile-first pengganti buku register dan KMS kertas untuk **satu Po
 1. Buat project baru di [Supabase](https://supabase.com).
 2. Buka **SQL Editor**, salin dan jalankan seluruh isi file `/supabase/migrations/001_init.sql` untuk membuat tabel, fungsi helper RLS (`auth_role()`, `is_staff()`, `is_parent_of()`), policy keamanan, dan seed awal `kbm_rules` & `imunisasi_master`.
 3. (Opsional) Uji isolasi RLS dengan menjalankan `/supabase/tests/rls_test.sql` di SQL Editor (menggunakan `BEGIN ... ROLLBACK`).
-4. Buat user Admin pertama di **Authentication -> Users**, lalu masukkan barisnya ke tabel `public.profiles` dengan `role = 'admin'`.
+4. Buat user Admin pertama di **Authentication -> Users**, lalu masukkan barisnya ke tabel `public.profiles` dengan `role = 'admin'`, **atau** jalankan seeder CLI sekali pakai setelah `.env` terisi:
+   ```bash
+   SEED_STAFF_PASSWORD="PasswordKuatAnda123!" npm run seed:users
+   ```
+   *(Membuat/memperbarui akun `admin@posyandu.local`, `kader@posyandu.local`, dan `bidan@posyandu.local` ke Supabase Auth & `public.profiles` tanpa menyimpan password di kode).*
 5. Isi environment variables berikut (lihat `.env.example`):
    - `VITE_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY` / `NEXT_PUBLIC_SUPABASE_ANON_KEY`
    - `SUPABASE_SERVICE_ROLE_KEY` *(khusus server, jangan pernah diberi prefix `VITE_` atau `NEXT_PUBLIC_`)*
+   - `SESSION_SECRET` *(khusus server)*
 
 ## Menjalankan Lokal
 ```bash
